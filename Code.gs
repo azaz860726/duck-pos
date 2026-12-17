@@ -15,20 +15,23 @@ const SAFETY = 1.1;            // 叫貨建議安全係數
 const WEEKS = 4;               // 叫貨建議參考最近幾週
 
 const SH = {
-  BRANCH: '分店設定', MENU: '菜單', ORDER: '訂單', DAILY: '每日統計',
-  MONTHLY: '每月統計', CHART: '圖表', ERROR: '錯誤紀錄'
+  BRANCH: '分店設定', MENU: '菜單', ORDER: '訂單', DAILY: '每日統計', DITEM: '每日品項',
+  MONTHLY: '每月統計', MITEM: '每月品項', CHART: '圖表', ERROR: '錯誤紀錄'
 };
 const HEAD = {
-  [SH.BRANCH]: ['分店', '打烊時間', '目前場次', '本場最後一號', '上次結算'],
-  [SH.MENU]: ['分店', '分類ID', '分類', '品名', '價格', '排序'],
+  [SH.BRANCH]: ['分店', '打烊時間', '目前場次', '本場最後一號', '上次結算', '底色'],
   [SH.ORDER]: ['訂單ID', '分店', '場次', '日期', '時間', '號碼', '品項', '辣度', '胡椒', '辣包', '其他需求',
                '金額調整', '總計', '收款', '找零', '另計', '上傳時間', '資料'],
   [SH.DAILY]: ['營業日', '星期', '分店', '單數', '營業額', '金額調整'],
+  [SH.DITEM]: ['營業日', '星期', '分店', '分類', '品項', '份數'],
   [SH.MONTHLY]: ['月份', '分店', '營業天數', '單數', '營業額', '金額調整'],
+  [SH.MITEM]: ['月份', '分店', '分類', '品項', '份數'],
   [SH.ERROR]: ['時間', '動作', '訊息']
 };
 const CATS = [['duck', '鴨類・內臟'], ['tofu', '豆製品・火鍋料'], ['veg', '蔬菜']];
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
+// 分店底色（淺色，依序分配，超過 10 間會循環；可在「分店設定」的底色欄改色碼）
+const PALETTE = ['#FFE0E0', '#E3F2D9', '#DDEBFA', '#FFF2C2', '#EBE0F7', '#D6F2EE', '#FDE3CC', '#EDEDED', '#F6E0EE', '#E6EFC9'];
 
 /* ========== 共用 ========== */
 // 試算表 ID（網址 /d/ 和 /edit 中間那串）。留空＝使用綁定這支程式的試算表
@@ -74,18 +77,43 @@ function withLock(fn) {
 function branchTable() {
   return rows(SH.BRANCH).map((r, i) => ({
     row: i + 2, name: str(r[0]).trim(), close: timeStr(r[1]),
-    session: Number(r[2]) || 1, lastNo: Number(r[3]) || 0, lastSettle: r[4] instanceof Date ? r[4] : (r[4] ? new Date(r[4]) : null)
+    session: Number(r[2]) || 1, lastNo: Number(r[3]) || 0, lastSettle: r[4] instanceof Date ? r[4] : (r[4] ? new Date(r[4]) : null),
+    color: /^#[0-9a-f]{6}$/i.test(str(r[5]).trim()) ? str(r[5]).trim() : PALETTE[i % PALETTE.length]
   })).filter(b => b.name);
 }
+function colorMap() { const m = {}; branchTable().forEach(b => { m[b.name] = b.color; }); return m; }
+function nextColor(used) { return PALETTE.find(c => !used.includes(c)) || PALETTE[used.length % PALETTE.length]; }
 function findBranch(name) { return branchTable().find(b => b.name === name) || null; }
 function ensureBranch(name) {
   let b = findBranch(name);
   if (!b && name) {
     const s = sheet(SH.BRANCH);
-    s.appendRow([name, '', 1, 0, '']);
+    const color = nextColor(branchTable().map(x => x.color));
+    s.appendRow([name, '', 1, 0, '', color]);
+    s.getRange(s.getLastRow(), 1, 1, HEAD[SH.BRANCH].length).setBackground(color);
     b = findBranch(name);
   }
   return b;
+}
+
+/* ========== 版面：依分店上色、確保列數夠 ========== */
+// 寫入前確保工作表列數夠用（保留最後一列空白，讓篩選範圍跟著長）
+function ensureRows(s, lastNeeded) {
+  const max = s.getMaxRows();
+  if (lastNeeded >= max) s.insertRowsBefore(max, lastNeeded - max + 200);
+}
+// 把第 startRow 列起的資料依分店欄（從 0 起算 col）塗底色
+function paintRows(s, startRow, data, col, width, colors) {
+  if (!data.length) return;
+  const m = colors || colorMap();
+  s.getRange(startRow, 1, data.length, width).setBackgrounds(data.map(r => Array(width).fill(m[str(r[col])] || null)));
+}
+function repaintAll() {
+  const m = colorMap();
+  [[SH.BRANCH, 0], [SH.ORDER, 1], [SH.DAILY, 2], [SH.DITEM, 2], [SH.MONTHLY, 1], [SH.MITEM, 1]].forEach(([n, c]) => {
+    const d = rows(n);
+    if (d.length) paintRows(sheet(n), 2, d, c, HEAD[n].length, m);
+  });
 }
 
 /* ========== 網頁 API ========== */
@@ -138,7 +166,12 @@ const API = {
           Number(o.adj) || 0, Number(o.total) || 0, o.paid == null ? '' : o.paid, o.change == null ? '' : o.change,
           (o.extra || []).join('、'), fmt(now, 'yyyy-MM-dd HH:mm:ss'), JSON.stringify(o)]);
       });
-      if (add.length) s.getRange(s.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
+      if (add.length) {
+        const at = s.getLastRow() + 1;
+        ensureRows(s, at + add.length);
+        s.getRange(at, 1, add.length, add[0].length).setValues(add);
+        paintRows(s, at, add, 1, add[0].length);
+      }
       Object.values(touched).forEach(b => sheet(SH.BRANCH).getRange(b.row, 4).setValue(b.lastNo));
       Object.keys(late).forEach(br => Object.keys(late[br]).forEach(se => {
         try {
@@ -171,23 +204,22 @@ const API = {
 
   saveMenu(req) {
     if (!req.branch || !Array.isArray(req.menu)) throw new Error('菜單資料不完整');
-    const s = sheet(SH.MENU);
-    const keep = rows(SH.MENU).filter(r => str(r[0]) !== req.branch);
-    const mine = [];
-    req.menu.forEach(c => (c.items || []).forEach(([n, p], i) => mine.push([req.branch, c.id, c.name, n, p == null ? '' : p, i + 1])));
-    const all = keep.concat(mine);
-    if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, HEAD[SH.MENU].length).clearContent();
-    if (all.length) s.getRange(2, 1, all.length, HEAD[SH.MENU].length).setValues(all);
     ensureBranch(req.branch);
+    const all = readMenus();
+    all[req.branch] = req.menu;
+    writeMenus(all);
     return {};
   },
 
   saveBranches(req) {
     const list = (req.list || []).filter(x => x && String(x.name || '').trim());
     const old = branchTable();
+    const used = [];
     const result = list.map(x => {
       const prev = old.find(b => b.name === (x.from || x.name)) || old.find(b => b.name === x.name);
-      return [String(x.name).trim(), x.close || '', prev ? prev.session : 1, prev ? prev.lastNo : 0, prev && prev.lastSettle ? prev.lastSettle : ''];
+      const color = prev ? prev.color : nextColor(used.concat(old.map(b => b.color)));
+      used.push(color);
+      return [String(x.name).trim(), x.close || '', prev ? prev.session : 1, prev ? prev.lastNo : 0, prev && prev.lastSettle ? prev.lastSettle : '', color];
     });
     const s = sheet(SH.BRANCH);
     if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, HEAD[SH.BRANCH].length).clearContent();
@@ -196,26 +228,77 @@ const API = {
     const rename = {};
     list.forEach(x => { if (x.from && x.from !== x.name) rename[x.from] = String(x.name).trim(); });
     const names = new Set(result.map(r => r[0]));
-    const menu = rows(SH.MENU).map(r => { if (rename[str(r[0])]) r[0] = rename[str(r[0])]; return r; }).filter(r => names.has(str(r[0])));
-    const m = sheet(SH.MENU);
-    if (m.getLastRow() > 1) m.getRange(2, 1, m.getLastRow() - 1, HEAD[SH.MENU].length).clearContent();
-    if (menu.length) m.getRange(2, 1, menu.length, HEAD[SH.MENU].length).setValues(menu);
+    const menus = readMenus(), next = {};
+    Object.keys(menus).forEach(n => { const to = rename[n] || n; if (names.has(to)) next[to] = menus[n]; });
+    writeMenus(next);
+    repaintAll();
     return {};
   }
 };
 
-function readMenu(branch) {
-  const r = rows(SH.MENU).filter(x => str(x[0]) === branch);
-  if (!r.length) return null;
-  const menu = CATS.map(([id, name]) => ({ id, name, items: [] }));
-  r.sort((a, b) => (Number(a[5]) || 0) - (Number(b[5]) || 0)).forEach(x => {
-    const c = menu.find(c => c.id === str(x[1]));
-    if (!c) return;
-    if (str(x[2])) c.name = str(x[2]);
-    const p = x[4] === '' || x[4] == null ? null : Number(x[4]);
-    c.items.push([str(x[3]), Number.isFinite(p) ? p : null]);
+/* ========== 菜單：每間分店一個直列區塊（品名｜價格），區塊間空一欄 ========== */
+// 區塊格式：第 1 列店名、第 2 列「品名｜價格」、之後是【分類】列和品項列
+function readMenus() {
+  const s = sheet(SH.MENU), nr = s.getLastRow(), nc = s.getLastColumn();
+  const out = {};
+  if (nr < 1 || nc < 1) return out;
+  const v = s.getRange(1, 1, nr, nc).getValues();
+  if (str(v[0][0]) === '分店' && str(v[0][1]) === '分類ID') {        // 舊版（一列一品項）格式，讀進來轉換
+    v.slice(1).sort((a, b) => (Number(a[5]) || 0) - (Number(b[5]) || 0)).forEach(x => {
+      const br = str(x[0]); if (!br) return;
+      const menu = out[br] || (out[br] = CATS.map(([id, name]) => ({ id, name, items: [] })));
+      const c = menu.find(c => c.id === str(x[1])); if (!c) return;
+      if (str(x[2])) c.name = str(x[2]);
+      const p = x[4] === '' || x[4] == null ? null : Number(x[4]);
+      c.items.push([str(x[3]), Number.isFinite(p) ? p : null]);
+    });
+    return out;
+  }
+  for (let c = 0; c < nc; c += 3) {
+    const br = str(v[0][c]).trim(); if (!br) continue;
+    const menu = CATS.map(([id, name]) => ({ id, name, items: [] }));
+    let k = 0, seen = false;
+    for (let r = 2; r < nr; r++) {
+      const t = str(v[r][c]).trim(); if (!t) continue;
+      const sec = t.match(/^【(.*)】$/);
+      if (sec) { if (seen) k = Math.min(k + 1, menu.length - 1); seen = true; if (sec[1]) menu[k].name = sec[1]; continue; }
+      seen = true;
+      const pv = v[r][c + 1], p = pv === '' || pv == null ? null : Number(pv);
+      menu[k].items.push([t, Number.isFinite(p) ? p : null]);
+    }
+    out[br] = menu;
+  }
+  return out;
+}
+function readMenu(branch) { return readMenus()[branch] || null; }
+function writeMenus(all) {
+  const s = sheet(SH.MENU), m = colorMap();
+  const order = branchTable().map(b => b.name).filter(n => all[n]).concat(Object.keys(all).filter(n => !(n in m)));
+  s.clear();
+  if (!order.length) return;
+  const blocks = order.map(n => {
+    const rowsB = [[n, ''], ['品名', '價格']], bold = [true, true];
+    (all[n] || []).forEach(cat => {
+      rowsB.push(['【' + cat.name + '】', '']); bold.push(true);
+      (cat.items || []).forEach(([nm, p]) => { rowsB.push([nm, p == null ? '' : p]); bold.push(false); });
+    });
+    return { n, rowsB, bold };
   });
-  return menu;
+  const H = Math.max(...blocks.map(b => b.rowsB.length)), W = order.length * 3 - 1;
+  const vals = [], bg = [], fw = [];
+  for (let r = 0; r < H; r++) { vals.push(Array(W).fill('')); bg.push(Array(W).fill(null)); fw.push(Array(W).fill('normal')); }
+  blocks.forEach((b, i) => {
+    const c = i * 3, col = m[b.n] || PALETTE[i % PALETTE.length];
+    for (let r = 0; r < H; r++) {
+      bg[r][c] = bg[r][c + 1] = col;
+      if (r < b.rowsB.length) { vals[r][c] = b.rowsB[r][0]; vals[r][c + 1] = b.rowsB[r][1]; if (b.bold[r]) fw[r][c] = fw[r][c + 1] = 'bold'; }
+    }
+  });
+  ensureRows(s, H + 1);
+  const rg = s.getRange(1, 1, H, W);
+  rg.setValues(vals); rg.setBackgrounds(bg); rg.setFontWeights(fw);
+  s.setFrozenRows(2);
+  blocks.forEach((b, i) => { s.setColumnWidth(i * 3 + 1, 140); s.setColumnWidth(i * 3 + 2, 60); if (i < blocks.length - 1) s.setColumnWidth(i * 3 + 3, 24); });
 }
 
 /* ========== 打烊結算（每 10 分鐘檢查一次） ========== */
@@ -253,17 +336,8 @@ function settle(name, due) {
   // 4. 明日叫貨建議
   const sug = suggest(name, bizDate);
 
-  // 5. 推送 Telegram
-  const top = Object.keys(qty).sort((a, b) => qty[b] - qty[a]);
-  const wd = WD[new Date(bizDate + 'T12:00:00+08:00').getDay()];
-  const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${os.length}`, `營業額：$${revenue.toLocaleString()}（不含另計品項）`];
-  if (adjSum) L.push(`金額調整合計：${adjSum > 0 ? '+' : ''}${adjSum}`);
-  if (extra.size) L.push(`另計品項：${[...extra].join('、')}`);
-  L.push('', '【今日各品項份數】');
-  top.forEach(n => L.push(`${n} ${qty[n]}`));
-  L.push('', `【明日（${sug.weekday}）叫貨建議】${sug.note}`);
-  if (sug.items.length) sug.items.forEach(([n, v]) => L.push(`${n} ${v}`)); else L.push('尚無足夠資料');
-  sendTelegram(L.join('\n'), top.length ? chartBlob(`${name} ${bizDate} 品項份數`, top.map(n => [n, qty[n]])) : null);
+  // 5. 推送 Telegram（文字清單：照菜單分類，今日份數和明日叫貨建議並列）
+  sendTelegram(reportText(name, bizDate, os.length, revenue, adjSum, extra, qty, sug));
 
   refreshCharts();
 }
@@ -283,55 +357,81 @@ function aggregate(name, session) {
   return { os, bizDate, qty, extra, revenue, adjSum };
 }
 
+// 品項依菜單順序排列，回傳 [[分類, 品項], ...]；菜單裡沒有的品項放「其他」
+function orderedItems(branch, names, menuOverride) {
+  const menu = menuOverride || readMenu(branch) || [], out = [], seen = new Set();
+  menu.forEach(c => (c.items || []).forEach(([n]) => { if (names.includes(n) && !seen.has(n)) { seen.add(n); out.push([c.name, n]); } }));
+  names.filter(n => !seen.has(n)).sort().forEach(n => out.push(['其他', n]));
+  return out;
+}
 function writeDaily(date, branch, orders, revenue, adjSum, qty) {
-  const s = sheet(SH.DAILY);
-  let head = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0].map(String);
-  Object.keys(qty).forEach(n => { if (!head.includes(n)) { head.push(n); s.getRange(1, head.length).setValue(n).setFontWeight('bold'); } });
   const wd = WD[new Date(date + 'T12:00:00+08:00').getDay()];
-  const row = head.map((h, i) => i === 0 ? date : i === 1 ? wd : i === 2 ? branch : i === 3 ? orders : i === 4 ? revenue : i === 5 ? adjSum : (qty[h] || ''));
-  const data = rows(SH.DAILY);
-  const idx = data.findIndex(r => str(r[0]) === date && str(r[2]) === branch);
+  const colors = colorMap();
+  // 每日統計：一天一店一列（同一天同分店已存在就覆蓋）
+  const s = sheet(SH.DAILY);
+  const row = [date, wd, branch, orders, revenue, adjSum];
+  const idx = rows(SH.DAILY).findIndex(r => str(r[0]) === date && str(r[2]) === branch);
   const at = idx >= 0 ? idx + 2 : s.getLastRow() + 1;
+  ensureRows(s, at);
   s.getRange(at, 1, 1, 1).setNumberFormat('@');
   s.getRange(at, 1, 1, row.length).setValues([row]);
+  paintRows(s, at, [row], 2, row.length, colors);
+  // 每日品項：一個品項一列（先刪掉這天這店的舊資料再寫）
+  const t = sheet(SH.DITEM), old = rows(SH.DITEM);
+  const del = [];
+  old.forEach((r, i) => { if (str(r[0]) === date && str(r[2]) === branch) del.push(i + 2); });
+  for (let i = del.length - 1; i >= 0;) {            // 由下往上，連續的列一次刪
+    let j = i; while (j > 0 && del[j - 1] === del[j] - 1) j--;
+    t.deleteRows(del[j], del[i] - del[j] + 1); i = j - 1;
+  }
+  const items = orderedItems(branch, Object.keys(qty).filter(n => qty[n] > 0))
+    .map(([c, n]) => [date, wd, branch, c, n, qty[n]]);
+  if (!items.length) return;
+  const at2 = t.getLastRow() + 1;
+  ensureRows(t, at2 + items.length);
+  t.getRange(at2, 1, items.length, 1).setNumberFormat('@');
+  t.getRange(at2, 1, items.length, items[0].length).setValues(items);
+  paintRows(t, at2, items, 2, items[0].length, colors);
 }
 
 function suggest(branch, bizDate) {
   const next = new Date(new Date(bizDate + 'T12:00:00+08:00').getTime() + 86400000);
   const wdIdx = next.getDay();
-  const s = sheet(SH.DAILY);
-  const head = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0].map(String);
-  const same = rows(SH.DAILY).filter(r => str(r[2]) === branch && str(r[1]) === WD[wdIdx])
-    .sort((a, b) => str(b[0]).localeCompare(str(a[0]))).slice(0, WEEKS);
-  const items = [];
-  if (same.length) {
-    for (let c = 6; c < head.length; c++) {
-      const sum = same.reduce((t, r) => t + (Number(r[c]) || 0), 0);
-      if (sum > 0) items.push([head[c], Math.ceil(sum / same.length * SAFETY)]);
-    }
-    items.sort((a, b) => b[1] - a[1]);
-  }
-  const note = same.length >= 2 ? `（參考最近 ${same.length} 個星期${WD[wdIdx]}，×${SAFETY}）`
-    : same.length === 1 ? '（只有 1 週資料，僅供參考）' : '（還沒有同星期的資料）';
+  const dates = rows(SH.DAILY).filter(r => str(r[2]) === branch && str(r[1]) === WD[wdIdx])
+    .map(r => str(r[0])).sort().reverse().slice(0, WEEKS);
+  const set = new Set(dates), sum = {};
+  if (dates.length) rows(SH.DITEM).forEach(r => { if (str(r[2]) === branch && set.has(str(r[0]))) sum[str(r[4])] = (sum[str(r[4])] || 0) + (Number(r[5]) || 0); });
+  const items = Object.keys(sum).filter(n => sum[n] > 0).map(n => [n, Math.ceil(sum[n] / dates.length * SAFETY)]);
+  items.sort((a, b) => b[1] - a[1]);
+  const note = dates.length >= 2 ? `參考最近 ${dates.length} 個星期${WD[wdIdx]}×${SAFETY}`
+    : dates.length === 1 ? '只有 1 週資料，僅供參考' : '還沒有同星期的資料';
   return { weekday: '星期' + WD[wdIdx], items, note };
 }
 
-/* ========== 圖表 ========== */
-function chartBlob(title, pairs) {
-  const dt = Charts.newDataTable().addColumn(Charts.ColumnType.STRING, '品項').addColumn(Charts.ColumnType.NUMBER, '份數');
-  pairs.forEach(p => dt.addRow(p));
-  const chart = Charts.newBarChart().setDataTable(dt.build()).setTitle(title)
-    .setLegendPosition(Charts.Position.NONE).setColors(['#d7261e'])
-    .setDimensions(800, Math.max(300, 60 + pairs.length * 28)).build();
-  return chart.getAs('image/png').setName('chart.png');
+/* ========== Telegram 結算報表（文字） ========== */
+function reportText(name, bizDate, count, revenue, adjSum, extra, qty, sug, menu) {
+  const wd = WD[new Date(bizDate + 'T12:00:00+08:00').getDay()];
+  const sm = {}; sug.items.forEach(([n, v]) => { sm[n] = v; });
+  const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${count}　營業額：$${revenue.toLocaleString()}`];
+  if (adjSum) L.push(`金額調整合計：${adjSum > 0 ? '+' : ''}${adjSum}`);
+  if (extra && extra.size) L.push(`另計品項（不含在營業額）：${[...extra].join('、')}`);
+  L.push('', `品項：今日份數｜明日（${sug.weekday}）叫貨建議`, `（${sug.note}）`);
+  const names = [...new Set(Object.keys(qty).filter(n => qty[n] > 0).concat(Object.keys(sm)))];
+  let cat = null;
+  orderedItems(name, names, menu).forEach(([c, n]) => {
+    if (c !== cat) { L.push('', `▍${c}`); cat = c; }
+    L.push(`${n}：${qty[n] || 0}｜${sm[n] == null ? '-' : sm[n]}`);
+  });
+  if (!names.length) L.push('', '今日沒有品項資料');
+  return L.join('\n');
 }
 
+/* ========== 圖表（試算表內） ========== */
 function refreshCharts() {
   const s = sheet(SH.CHART);
   s.getCharts().forEach(c => s.removeChart(c));
   s.clear();
   const data = rows(SH.DAILY);
-  const head = data.length ? sheet(SH.DAILY).getRange(1, 1, 1, sheet(SH.DAILY).getLastColumn()).getValues()[0].map(String) : [];
   const branches = [...new Set(data.map(r => str(r[2])))];
   // 表一：近 30 天營業額（每間分店一欄）
   const from = fmt(new Date(Date.now() - 30 * 86400000), 'yyyy-MM-dd');
@@ -345,7 +445,7 @@ function refreshCharts() {
   // 表二：近 7 天各品項份數（全部分店合計）
   const from7 = fmt(new Date(Date.now() - 7 * 86400000), 'yyyy-MM-dd');
   const sum = {};
-  data.filter(r => str(r[0]) >= from7).forEach(r => { for (let c = 6; c < head.length; c++) sum[head[c]] = (sum[head[c]] || 0) + (Number(r[c]) || 0); });
+  rows(SH.DITEM).filter(r => str(r[0]) >= from7).forEach(r => { sum[str(r[4])] = (sum[str(r[4])] || 0) + (Number(r[5]) || 0); });
   const t2 = [['品項', '份數']].concat(Object.keys(sum).filter(k => sum[k] > 0).sort((a, b) => sum[b] - sum[a]).map(k => [k, sum[k]]));
   const col = t1[0].length + 2;
   s.getRange(1, col).setValue('近 7 天各品項份數').setFontWeight('bold');
@@ -398,32 +498,78 @@ function cleanup() {
 }
 
 function rebuildMonthly() {
-  const d = sheet(SH.DAILY), data = rows(SH.DAILY);
-  const head = d.getRange(1, 1, 1, d.getLastColumn()).getValues()[0].map(String);
-  const items = head.slice(6), agg = {};
-  data.forEach(r => {
+  const agg = {}, iq = {}, colors = colorMap();
+  rows(SH.DAILY).forEach(r => {
     const k = str(r[0]).slice(0, 7) + '|' + str(r[2]);
-    const a = agg[k] || (agg[k] = { days: 0, orders: 0, rev: 0, adj: 0, q: items.map(() => 0) });
+    const a = agg[k] || (agg[k] = { days: 0, orders: 0, rev: 0, adj: 0 });
     a.days++; a.orders += Number(r[3]) || 0; a.rev += Number(r[4]) || 0; a.adj += Number(r[5]) || 0;
-    items.forEach((_, i) => { a.q[i] += Number(r[6 + i]) || 0; });
   });
-  const m = sheet(SH.MONTHLY);
-  m.clear();
-  const hdr = HEAD[SH.MONTHLY].concat(items);
-  const body = Object.keys(agg).sort().map(k => { const [mon, br] = k.split('|'), a = agg[k]; return [mon, br, a.days, a.orders, a.rev, a.adj].concat(a.q); });
-  m.getRange(1, 1, 1, hdr.length).setValues([hdr]).setFontWeight('bold');
-  m.setFrozenRows(1);
-  if (body.length) { m.getRange(2, 1, body.length, 1).setNumberFormat('@'); m.getRange(2, 1, body.length, hdr.length).setValues(body); }
+  rows(SH.DITEM).forEach(r => {
+    const k = str(r[0]).slice(0, 7) + '|' + str(r[2]) + '|' + str(r[3]) + '|' + str(r[4]);
+    iq[k] = (iq[k] || 0) + (Number(r[5]) || 0);
+  });
+  const body = Object.keys(agg).sort().map(k => { const [mon, br] = k.split('|'), a = agg[k]; return [mon, br, a.days, a.orders, a.rev, a.adj]; });
+  const ib = Object.keys(iq).map(k => k.split('|').concat([iq[k]]))
+    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]) || b[4] - a[4]);
+  [[SH.MONTHLY, body], [SH.MITEM, ib]].forEach(([n, data]) => {
+    const m = sheet(n), w = HEAD[n].length;
+    if (m.getLastRow() > 1) { const rg = m.getRange(2, 1, m.getLastRow() - 1, w); rg.clearContent(); rg.setBackground(null); }
+    if (!data.length) return;
+    ensureRows(m, data.length + 1);
+    m.getRange(2, 1, data.length, 1).setNumberFormat('@');
+    m.getRange(2, 1, data.length, w).setValues(data);
+    paintRows(m, 2, data, 1, w, colors);
+  });
 }
 
 /* ========== 設定與測試（在編輯器手動執行） ========== */
+// 舊版格式轉換：分店加底色欄、菜單轉直列區塊、每日統計的品項欄搬到「每日品項」
+function migrate() {
+  const b = sheet(SH.BRANCH);
+  b.getRange(1, 1, 1, HEAD[SH.BRANCH].length).setValues([HEAD[SH.BRANCH]]).setFontWeight('bold');
+  const bt = branchTable();
+  if (bt.length) b.getRange(2, 6, bt.length, 1).setValues(bt.map(x => [x.color]));
+  writeMenus(readMenus());
+  const d = sheet(SH.DAILY), nc = d.getLastColumn();
+  if (nc > HEAD[SH.DAILY].length) {
+    const head = d.getRange(1, 1, 1, nc).getValues()[0].map(String), data = rows(SH.DAILY);
+    const t = sheet(SH.DITEM), add = [];
+    data.forEach(r => orderedItems(str(r[2]), head.slice(6).filter((h, i) => Number(r[6 + i]) > 0))
+      .forEach(([c, n]) => add.push([str(r[0]), str(r[1]), str(r[2]), c, n, Number(r[6 + head.indexOf(n) - 6])])));
+    if (add.length) { const at = t.getLastRow() + 1; ensureRows(t, at + add.length); t.getRange(at, 1, add.length, 6).setValues(add); }
+    d.getRange(1, 7, d.getMaxRows(), nc - 6).clearContent();
+    d.getRange(1, 1, 1, HEAD[SH.DAILY].length).setValues([HEAD[SH.DAILY]]);
+  }
+  repaintAll();
+}
+// 版面：標題列固定、欄寬、數字格式、隱藏系統欄、加篩選
+function formatSheets() {
+  const fmtCols = (n, spec) => { const s = sheet(n); Object.keys(spec).forEach(c => s.getRange(c + ':' + c).setNumberFormat(spec[c])); };
+  const widths = (n, ws) => { const s = sheet(n); ws.forEach((w, i) => { if (w) s.setColumnWidth(i + 1, w); }); };
+  const filter = n => { const s = sheet(n); if (!s.getFilter()) s.getRange(1, 1, s.getMaxRows(), HEAD[n].length).createFilter(); };
+  [SH.BRANCH, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM, SH.ERROR].forEach(n => {
+    const s = sheet(n); s.setFrozenRows(1); s.getRange(1, 1, 1, HEAD[n].length).setFontWeight('bold');
+  });
+  fmtCols(SH.BRANCH, { A: '@', B: '@' });
+  fmtCols(SH.ORDER, { D: '@', E: '@', Q: '@', L: '#,##0', M: '#,##0', N: '#,##0', O: '#,##0' });
+  fmtCols(SH.DAILY, { A: '@', E: '#,##0', F: '#,##0' });
+  fmtCols(SH.DITEM, { A: '@' });
+  fmtCols(SH.MONTHLY, { A: '@', E: '#,##0', F: '#,##0' });
+  fmtCols(SH.MITEM, { A: '@' });
+  widths(SH.BRANCH, [110, 80, 70, 100, 150, 80]);
+  widths(SH.ORDER, [0, 90, 0, 95, 75, 50, 280, 60, 70, 50, 140, 70, 70, 60, 60, 120]);
+  widths(SH.DAILY, [95, 45, 110, 60, 90, 80]);
+  widths(SH.DITEM, [95, 45, 110, 110, 140, 60]);
+  widths(SH.MONTHLY, [80, 110, 80, 70, 100, 80]);
+  widths(SH.MITEM, [80, 110, 110, 140, 70]);
+  const o = sheet(SH.ORDER);
+  o.hideColumns(1); o.hideColumns(3); o.hideColumns(17, 2);   // 訂單ID、場次、上傳時間、原始資料：系統用
+  [SH.ORDER, SH.DAILY, SH.DITEM].forEach(filter);
+}
 function setup() {
-  Object.keys(HEAD).forEach(sheet);
-  sheet(SH.CHART);
-  sheet(SH.BRANCH).getRange('A:B').setNumberFormat('@');
-  sheet(SH.ORDER).getRange('D:E').setNumberFormat('@');
-  sheet(SH.ORDER).getRange('Q:Q').setNumberFormat('@');
-  sheet(SH.DAILY).getRange('A:A').setNumberFormat('@');
+  [SH.BRANCH, SH.MENU, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM, SH.CHART, SH.ERROR].forEach(sheet);
+  migrate();
+  formatSheets();
   const first = ss().getSheetByName('工作表1') || ss().getSheetByName('Sheet1');
   if (first && first.getLastRow() === 0 && ss().getSheets().length > 1) ss().deleteSheet(first);
   ScriptApp.getProjectTriggers().forEach(t => { if (['tick', 'cleanup'].includes(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
@@ -442,7 +588,12 @@ function findChatId() {   // 先在 Telegram 對機器人說一句話，再執�
 }
 
 function testTelegram() {
-  sendTelegram('1988東山鴨頭 測試訊息：機器人連線正常', chartBlob('測試圖表', [['鴨頭', 12], ['鴨翅', 8], ['米血', 5]]));
+  const today = fmt(new Date(), 'yyyy-MM-dd');
+  const sug = { weekday: '星期' + WD[(new Date(today + 'T12:00:00+08:00').getDay() + 1) % 7], note: '這是範例資料',
+    items: [['鴨頭', 35], ['鴨翅', 22], ['米血', 18], ['玉米', 9]] };
+  const menu = [{ name: '鴨類・內臟', items: [['鴨頭'], ['鴨翅']] }, { name: '豆製品・火鍋料', items: [['米血'], ['貢丸']] }, { name: '蔬菜', items: [['玉米']] }];
+  sendTelegram('（測試訊息，以下為範例格式）\n' + reportText('範例分店', today, 48, 6820, -20, new Set(),
+    { '鴨頭': 32, '鴨翅': 20, '米血': 15, '玉米': 7, '貢丸': 4 }, sug, menu));
   Logger.log('已送出，請看 Telegram；沒收到就看「錯誤紀錄」分頁');
 }
 
