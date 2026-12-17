@@ -565,6 +565,9 @@ function formatSheets() {
   const o = sheet(SH.ORDER);
   o.hideColumns(1); o.hideColumns(3); o.hideColumns(17, 2);   // 訂單ID、場次、上傳時間、原始資料：系統用
   [SH.ORDER, SH.DAILY, SH.DITEM].forEach(filter);
+  // 分頁順序
+  [SH.BRANCH, SH.MENU, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM, SH.CHART, SH.ERROR]
+    .forEach((n, i) => { ss().setActiveSheet(sheet(n)); ss().moveActiveSheet(i + 1); });
 }
 function setup() {
   [SH.BRANCH, SH.MENU, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM, SH.CHART, SH.ERROR].forEach(sheet);
