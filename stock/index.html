@@ -179,13 +179,17 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
 
 <div class="sheet" id="editSheet"><div class="panel">
   <div class="ph"><h2 id="editTitle">編輯品項</h2><div class="act" style="margin:0"><button class="save" id="saveEdit">儲存</button><button class="x" data-close="editSheet" aria-label="關閉">×</button></div></div>
+  <h3 style="margin-top:4px">分店</h3>
+  <p class="note" style="text-align:left;margin-top:0">可新增、改名、刪除分店。上方的分店選單會跟著變。</p>
+  <div id="branchEdit"></div>
+  <h3>品項</h3>
   <p class="note" style="text-align:left" id="editHelp"></p>
   <p class="msg" id="editMsg"></p>
   <div id="editList"></div>
   <button class="ghost" id="resetMenu" style="width:100%;margin-top:18px">恢復原始品項</button>
-  <h3>雲端網址</h3>
+  <h3>雲端網址（需要時再貼）</h3>
   <input class="api" id="apiUrl" placeholder="貼上 Apps Script 網址（跟點餐 App 同一個）" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <p class="note" style="text-align:left">設定好之後，叫貨和盤點會自動上傳到 Google 試算表的「叫貨紀錄」「盤點紀錄」。</p>
+  <p class="note" style="text-align:left">沒貼也可以用，資料只存在這支手機。貼上後，叫貨和盤點會自動上傳到 Google 試算表的「叫貨紀錄」「盤點紀錄」。</p>
 </div></div>
 
 <script>
@@ -279,8 +283,8 @@ function renderList(){
 function renderSync(){
   const pend=Object.keys(OUT).length;
   let t,w=false;
-  if(!branch){t='尚未選分店：只存在這支手機';w=true;}
-  else if(!API){t='未設定雲端網址：只存在這支手機（到「編輯」設定）';w=true;}
+  if(!branch){t='尚未選分店：到「編輯」新增分店';w=true;}
+  else if(!API){t='沒有連雲端：資料存在這支手機';w=true;}
   else if(syncMsg){t=syncMsg;w=syncWarn;}
   else t=pend?`${pend} 筆待上傳…`:'已同步到雲端';
   $('sync').textContent=t;$('sync').classList.toggle('warn',w);
@@ -353,7 +357,7 @@ async function pull(){
   try{
     const j=await api('stockInit',{branch});
     if(Array.isArray(j.branches)&&j.branches.length){
-      BRANCHES=j.branches.map(String);ls.set(BLKEY,BRANCHES);
+      BRANCHES=[...new Set(j.branches.map(String).concat(BRANCHES))];ls.set(BLKEY,BRANCHES);
       if(!BRANCHES.includes(branch)){branch=BRANCHES[0];localStorage.setItem(BKEY,branch);return pull();}
     }
     if(j.lists&&validLists(j.lists)&&!ls.get(LDIRTY)){LISTS=j.lists;saveLists();}
@@ -439,8 +443,20 @@ document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if
 addEventListener('online',()=>flush());
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pull();});
 
-/* ---- 編輯品項（目前模式那一份）：在草稿上改，按儲存才套用 ---- */
-let draft=null,delArm=null,resetArmed=false;
+/* ---- 編輯品項（目前模式那一份）＋分店：在草稿上改，按儲存才套用 ---- */
+let draft=null,delArm=null,resetArmed=false,bdraft=[];
+function renderBranchEdit(){
+  $('branchEdit').innerHTML=bdraft.map((b,i)=>{const k='b:'+i,arm=delArm===k;
+    return `<div class="eitem"><div class="erow"><input class="en" data-bi="${i}" value="${esc(b.name)}" placeholder="分店名稱" aria-label="分店名稱">
+    <button class="del${arm?' arm':''}" data-del="${k}">${arm?'確定刪除':'刪除'}</button></div></div>`;}).join('')+
+    `<button class="addrow" data-badd="1">＋ 新增分店</button>`;
+}
+$('branchEdit').addEventListener('input',e=>{const d=e.target.dataset;if(d.bi!==undefined)bdraft[+d.bi].name=e.target.value;});
+$('branchEdit').addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+  if(d.del){if(delArm===d.del){bdraft.splice(+d.del.slice(2),1);delArm=null;}else delArm=d.del;renderBranchEdit();renderEdit();}
+  else if(d.badd){delArm=null;bdraft.push({name:'',from:null});renderBranchEdit();const ins=$('branchEdit').querySelectorAll('.en');const last=ins[ins.length-1];if(last)last.focus();}
+});
 function renderEdit(){
   const ord=mode==='order';
   $('editList').innerHTML=draft.map((c,ci)=>`<h3>${esc(c.name)}（${c.items.length}）</h3>`+
@@ -458,7 +474,7 @@ $('editList').addEventListener('click',e=>{
   if(d.del){
     if(delArm===d.del){const [ci,ii]=d.del.split(':').map(Number);draft[ci].items.splice(ii,1);delArm=null;}
     else delArm=d.del;
-    renderEdit();
+    renderEdit();renderBranchEdit();
   }else if(d.five){const [ci,ii]=d.five.split(':').map(Number);const x=draft[ci].items[ii];x.five=!x.five;renderEdit();}
   else if(d.addc){
     const ci=+d.addc;delArm=null;draft[ci].items.push(it(''));renderEdit();
@@ -466,15 +482,17 @@ $('editList').addEventListener('click',e=>{
     if(last){last.focus();last.scrollIntoView({block:'center'});}
   }
 });
-$('editSheet').addEventListener('click',e=>{if(delArm!==null&&!e.target.closest('.del')&&!e.target.closest('.addrow')){delArm=null;renderEdit();}});
+$('editSheet').addEventListener('click',e=>{if(delArm!==null&&!e.target.closest('.del')&&!e.target.closest('.addrow')){delArm=null;renderEdit();renderBranchEdit();}});
 $('openEdit').onclick=()=>{
-  draft=clone(cats());delArm=null;resetArmed=false;
+  draft=clone(cats());delArm=null;resetArmed=false;bdraft=BRANCHES.map(n=>({name:n,from:n}));renderBranchEdit();
   $('editTitle').textContent='編輯'+(mode==='order'?'叫貨':'盤點')+'品項';
   $('editHelp').textContent=`這裡改的是「${MODES[mode].t}」的品項，各分店共用。可改品名、1 包幾份${mode==='order'?'、可不可以叫 5 份（品名前會出現 *）':''}，新增或刪除。刪除要按兩下確認。按「儲存」才會生效。改名後，以前的紀錄還是舊名字。`;
   $('resetMenu').textContent='恢復原始品項';$('editMsg').textContent='';$('apiUrl').value=API;renderEdit();open('editSheet');
 };
 $('saveEdit').onclick=()=>{
   const seen=new Set();let err='';
+  const bseen=new Set();
+  bdraft.forEach(b=>{const n=b.name.trim();if(!n)err=err||'有分店沒填名稱（不要的請刪除）';else if(bseen.has(n))err=err||`分店「${n}」重複了`;else if(n.includes('|'))err=err||'分店名稱不能有「|」';bseen.add(n);});
   draft.forEach(c=>c.items.forEach(x=>{const n=x.n.trim(),p=Number(x.per);
     if(!n)err=err||`「${c.name}」有品項沒填品名（不要的請刪除）`;
     else if(seen.has(n))err=err||`「${n}」重複了，品名不能一樣`;
@@ -486,6 +504,15 @@ $('saveEdit').onclick=()=>{
     LISTS[mode]=draft.map(c=>({id:c.id,name:c.name,items:c.items.map(x=>({n:x.n.trim(),per:+x.per,five:mode==='order'&&!!x.five,w:x.w||'份'}))}));
     saveLists();ls.set(LDIRTY,1);
   }
+  /* 分店：改名時把手機裡的紀錄和待上傳一起改 */
+  const blist=bdraft.map(b=>({name:b.name.trim(),from:b.from}));
+  blist.forEach(b=>{if(b.from&&b.from!==b.name){
+    if(DATA[b.from]&&!DATA[b.name]){DATA[b.name]=DATA[b.from];delete DATA[b.from];}
+    Object.keys(OUT).forEach(k=>{if(k.startsWith(b.from+'|')){OUT[b.name+k.slice(b.from.length)]=OUT[k];delete OUT[k];}});
+    if(branch===b.from)branch=b.name;}});
+  BRANCHES=blist.map(b=>b.name);ls.set(BLKEY,BRANCHES);saveData();saveOut();
+  if(!BRANCHES.includes(branch))branch=BRANCHES[0]||'';
+  try{localStorage.setItem(BKEY,branch);}catch(e){}
   const url=$('apiUrl').value.trim();
   const urlChanged=url!==API;
   if(urlChanged){API=url;try{localStorage.setItem(AKEY,API);}catch(e){}}
