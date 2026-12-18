@@ -1,5 +1,5 @@
 // 1988東山鴨頭點餐：離線快取。改版時把 VERSION 加一，手機下次連網會自動更新。
-const VERSION = 'duckpos-v7';
+const VERSION = 'duckpos-v8';
 const SHELL = ['./', 'index.html', 'banner.jpg', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

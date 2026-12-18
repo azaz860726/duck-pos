@@ -223,6 +223,8 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
   <h3>雲端網址</h3>
   <input class="en" id="apiIn" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" aria-label="雲端網址" style="width:100%">
   <p class="sample">貼上 Apps Script 部署後的網址。設定好分店和雲端網址後，訂單、菜單和分店設定會自動同步到 Google 試算表</p>
+  <button class="ghost" id="syncNow" style="width:100%;margin-top:10px">立即同步</button>
+  <p class="sample" id="syncNowMsg" aria-live="polite"></p>
 </div></div>
 
 <script>
@@ -433,7 +435,7 @@ async function pushCfg(){
 function backfill(){
   if(!cloud())return;
   const have=new Set(outbox.map(o=>o.uid));
-  (store.orders||[]).forEach(o=>{if(o&&o.uid&&!have.has(o.uid)){o.branch=BR.cur;outbox.push(o);have.add(o.uid);}});
+  (store.orders||[]).forEach(o=>{if(o&&o.uid&&!o.synced&&!have.has(o.uid)){o.branch=BR.cur;outbox.push(o);have.add(o.uid);}});
   saveOutbox();save();
 }
 async function flush(){
@@ -445,6 +447,7 @@ async function flush(){
     const j=await api('sync',{branch:BR.cur,orders:sending});
     const ok=new Set(j.accepted||[]);
     outbox=outbox.filter(o=>!ok.has(o.uid));saveOutbox();
+    if(ok.size){store.orders.forEach(o=>{if(ok.has(o.uid))o.synced=1;});save();}
     applySession(j.session,j.lastNo);
     lastSync=Date.now();syncErr='';
     if(outbox.length&&ok.size){flushing=false;return flush();}
@@ -479,6 +482,7 @@ let histOrders=[];
 function mergeOrders(cloudList){
   const m=new Map();
   (cloudList||[]).forEach(o=>m.set(o.uid,o));
+  if(cloudList&&cloudList.length){let ch=0;store.orders.forEach(o=>{if(!o.synced&&m.has(o.uid)){o.synced=1;ch=1;}});if(ch)save();}
   store.orders.forEach(o=>m.set(o.uid||('L'+o.no+o.time),o));
   return [...m.values()].sort((a,b)=>(b.no-a.no)||((b.ts||0)-(a.ts||0)));
 }
@@ -529,7 +533,7 @@ $('openEdit').onclick=()=>{
   draft=clone(MENU);
   bdraft={list:BR.list.map(b=>({name:b.name,close:b.close||'',from:b.name})),cur:BR.list.findIndex(b=>b.name===BR.cur)};
   if(bdraft.cur<0)bdraft.cur=null;
-  $('apiIn').value=API;
+  $('apiIn').value=API;$('syncNowMsg').textContent='';
   delArm=null;resetArmed=false;$('resetMenu').textContent='恢復原始菜單';$('editMsg').textContent='';
   renderBranch();renderEdit();open('editSheet');
 };
@@ -577,6 +581,21 @@ $('saveEdit').onclick=()=>{
   close('editSheet');renderTabs();renderAll();
   if(apiChanged||oldCur!==newCur){ensureDay();save();backfill();renderBar();init();}else{backfill();flush();}
   renderSync();
+};
+// 立即同步：補傳本場訂單、上傳設定，顯示結果
+$('syncNow').onclick=async()=>{
+  const m=$('syncNowMsg'),btn=$('syncNow');
+  if($('apiIn').value.trim()!==API){m.textContent='雲端網址有改過，請先按「儲存」再同步';return;}
+  if(!API){m.textContent='請先填雲端網址並按「儲存」';return;}
+  if(!BR.cur){m.textContent='請先選分店並按「儲存」';return;}
+  btn.disabled=true;m.textContent='同步中…';
+  try{
+    for(let i=0;i<40&&flushing;i++)await new Promise(r=>setTimeout(r,500));
+    ensureDay();backfill();syncErr='';
+    await flush();
+    m.textContent=outbox.length?`還有 ${outbox.length} 筆沒上傳：${syncErr||'請稍後再試'}`
+      :`已同步 ✓（${new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'})}，本場 ${store.orders.length} 單都在雲端）`;
+  }finally{btn.disabled=false;renderSync();}
 };
 $('resetMenu').onclick=()=>{
   if(!resetArmed){resetArmed=true;$('resetMenu').textContent='再按一次確認（按儲存後才生效）';return;}
