@@ -20,14 +20,14 @@ const SH = {
 };
 const HEAD = {
   [SH.BRANCH]: ['分店', '打烊時間', '目前場次', '本場最後一號', '上次結算', '底色'],
-  [SH.ORDER]: ['訂單ID', '分店', '場次', '日期', '時間', '號碼', '品項', '總計', '收款', '另計', '上傳時間', '資料'],
+  [SH.ORDER]: ['訂單ID', '分店', '場次', '日期', '時間', '號碼', '品項', '總計', '另計', '上傳時間', '資料'],
   [SH.DAILY]: ['營業日', '星期', '分店', '單數', '營業額'],
   [SH.DITEM]: ['營業日', '星期', '分店', '分類', '品項', '份數'],
   [SH.MONTHLY]: ['月份', '分店', '營業天數', '單數', '營業額'],
   [SH.MITEM]: ['月份', '分店', '分類', '品項', '份數'],
   [SH.ERROR]: ['時間', '動作', '訊息']
 };
-const O_UP = 10, O_JSON = 11;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）
+const O_UP = 9, O_JSON = 10;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）
 const CATS = [['duck', '鴨類・內臟'], ['tofu', '豆製品・火鍋料'], ['veg', '蔬菜']];
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 // 分店底色（淺色，依序分配，超過 10 間會循環；可在「分店設定」的底色欄改色碼）
@@ -162,7 +162,7 @@ const API = {
         } else b.lastNo = Math.max(b.lastNo, no);
         const items = (o.items || []).map(([nm, q]) => nm + '×' + q).join('、');
         add.push([String(o.uid), o.branch, sess, o.date || fmt(now, 'yyyy-MM-dd'), o.time || '', no, items,
-          Number(o.total) || 0, o.paid == null ? '' : o.paid,
+          Number(o.total) || 0,
           (o.extra || []).join('、'), fmt(now, 'yyyy-MM-dd HH:mm:ss'), JSON.stringify(o)]);
       });
       if (add.length) {
@@ -534,7 +534,7 @@ function migrate() {
     const head = s.getRange(1, 1, 1, nc).getValues()[0].map(String);
     head.map((h, i) => names.includes(h) ? i + 1 : 0).filter(Boolean).reverse().forEach(c => s.deleteColumns(c, 1));
   };
-  dropCols(SH.ORDER, ['辣度', '胡椒', '辣包', '其他需求', '金額調整', '找零']);
+  dropCols(SH.ORDER, ['辣度', '胡椒', '辣包', '其他需求', '金額調整', '找零', '收款']);
   dropCols(SH.DAILY, ['金額調整']);
   dropCols(SH.MONTHLY, ['金額調整']);
   const d = sheet(SH.DAILY), nc = d.getLastColumn(), W = HEAD[SH.DAILY].length;
@@ -557,13 +557,13 @@ function formatSheets() {
     const s = sheet(n); s.setFrozenRows(1); s.getRange(1, 1, 1, HEAD[n].length).setFontWeight('bold');
   });
   fmtCols(SH.BRANCH, { A: '@', B: '@' });
-  fmtCols(SH.ORDER, { D: '@', E: '@', K: '@', H: '#,##0', I: '#,##0' });
+  fmtCols(SH.ORDER, { D: '@', E: '@', J: '@', H: '#,##0' });
   fmtCols(SH.DAILY, { A: '@', E: '#,##0' });
   fmtCols(SH.DITEM, { A: '@' });
   fmtCols(SH.MONTHLY, { A: '@', E: '#,##0' });
   fmtCols(SH.MITEM, { A: '@' });
   widths(SH.BRANCH, [110, 80, 70, 100, 150, 80]);
-  widths(SH.ORDER, [0, 90, 0, 95, 75, 50, 320, 70, 70, 140]);
+  widths(SH.ORDER, [0, 90, 0, 95, 75, 50, 320, 70, 140]);
   widths(SH.DAILY, [95, 45, 110, 60, 90]);
   widths(SH.DITEM, [95, 45, 110, 110, 140, 60]);
   widths(SH.MONTHLY, [80, 110, 80, 70, 100]);
