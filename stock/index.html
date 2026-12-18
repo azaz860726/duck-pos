@@ -119,6 +119,10 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
 .del.arm{background:var(--chili);border-color:var(--chili);color:#fff}
 .addrow{width:100%;min-height:50px;margin-top:8px;border-radius:12px;border:2px dashed var(--soy);color:var(--soy);font-weight:900;font-size:16px}
 .save{min-height:44px;padding:0 18px;border-radius:12px;background:var(--chili);color:#fff;font-weight:900}
+#setup{max-width:720px;margin:10px auto 0;padding:14px 16px;border-radius:14px;background:var(--on);border:2px solid var(--chili)}
+#setup[hidden]{display:none}
+#setup b{font-size:17px}#setup p{margin:4px 0 8px;font-size:14px;color:var(--mute)}
+.srow{display:flex;gap:8px}.srow .api{flex:1}
 .api{width:100%;min-height:44px;padding:6px 10px;border-radius:10px;border:2px solid var(--line);background:var(--card);font-size:14px}
 </style>
 </head>
@@ -137,6 +141,12 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
   </div>
   <div class="tabs" role="tablist" id="tabs"></div>
 </header>
+<div id="setup" hidden>
+  <b>第一次使用：先連上雲端</b>
+  <p>貼上 Apps Script 網址（跟點餐 App 同一個），按「連線」後就能選分店。</p>
+  <div class="srow"><input class="api" id="setupUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="save" id="setupGo">連線</button></div>
+  <p class="msg" id="setupMsg"></p>
+</div>
 <main id="list"></main>
 
 <div class="bar">
@@ -179,13 +189,14 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
 
 <div class="sheet" id="editSheet"><div class="panel">
   <div class="ph"><h2 id="editTitle">編輯品項</h2><div class="act" style="margin:0"><button class="save" id="saveEdit">儲存</button><button class="x" data-close="editSheet" aria-label="關閉">×</button></div></div>
+  <h3 style="margin-top:4px">雲端網址</h3>
+  <input class="api" id="apiUrl" placeholder="貼上 Apps Script 網址（跟點餐 App 同一個）" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="note" style="text-align:left">設定好之後，叫貨和盤點會自動上傳到 Google 試算表的「叫貨紀錄」「盤點紀錄」。</p>
+  <h3>品項</h3>
   <p class="note" style="text-align:left" id="editHelp"></p>
   <p class="msg" id="editMsg"></p>
   <div id="editList"></div>
   <button class="ghost" id="resetMenu" style="width:100%;margin-top:18px">恢復原始品項</button>
-  <h3>雲端網址</h3>
-  <input class="api" id="apiUrl" placeholder="貼上 Apps Script 網址（跟點餐 App 同一個）" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <p class="note" style="text-align:left">設定好之後，叫貨和盤點會自動上傳到 Google 試算表的「叫貨紀錄」「盤點紀錄」。</p>
 </div></div>
 
 <script>
@@ -296,7 +307,9 @@ function renderBar(){
 function renderBranch(){
   $('branch').innerHTML=BRANCHES.length?BRANCHES.map(b=>`<option${b===branch?' selected':''}>${esc(b)}</option>`).join(''):'<option value="">（尚未設定分店）</option>';
 }
-function renderAll(){renderBranch();renderTabs();renderList();renderBar();}
+function renderSetup(){$('setup').hidden=!!(API&&BRANCHES.length);
+  if(API&&!BRANCHES.length)$('setupMsg').textContent=syncWarn?syncMsg:'雲端還沒有分店：請先在點餐 App「編輯」新增分店';}
+function renderAll(){renderBranch();renderTabs();renderList();renderBar();renderSetup();}
 
 /* ---- 改數量／單位 ---- */
 function setEntry(n,q,u){
@@ -399,6 +412,9 @@ function setMode(m){
   $('modeTitle').textContent=MODES[m].t;$('slipTitle').textContent=MODES[m].slip;$('histTitle').textContent=MODES[m].t+'紀錄';
   $('start').hidden=true;tab=cats()[0].id;renderTabs();renderList();renderBar();window.scrollTo(0,0);
 }
+$('setupGo').onclick=()=>{const u=$('setupUrl').value.trim();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)){$('setupMsg').textContent='網址格式不對，要是 https://script.google.com/macros/s/…/exec';return;}
+  API=u;try{localStorage.setItem(AKEY,API);}catch(e){}$('setupMsg').textContent='連線中…';pull();};
 $('switchMode').onclick=()=>{$('start').hidden=false;};
 $('done').onclick=()=>{
   flush();
@@ -502,7 +518,7 @@ $('resetMenu').onclick=()=>{
 };
 
 $('date').value=date;setMode('order');$('start').hidden=false;
-renderBranch();pull();
+renderBranch();renderSetup();pull();
 if('serviceWorker' in navigator){addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});}
 }
 </script>
