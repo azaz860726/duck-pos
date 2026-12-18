@@ -429,6 +429,13 @@ async function pushCfg(){
   const ms=Object.keys(dirty.menus||{});
   for(const b of ms){const m=ls.get(mkey(b));if(validMenu(m))await api('saveMenu',{branch:b,menu:m});delete dirty.menus[b];saveDirty();}
 }
+// 補傳：把手機上本場的訂單都排進上傳佇列（雲端依訂單編號去重，已上傳過的不會重複）
+function backfill(){
+  if(!cloud())return;
+  const have=new Set(outbox.map(o=>o.uid));
+  (store.orders||[]).forEach(o=>{if(o&&o.uid&&!have.has(o.uid)){o.branch=BR.cur;outbox.push(o);have.add(o.uid);}});
+  saveOutbox();save();
+}
 async function flush(){
   if(!cloud()||flushing)return;
   flushing=true;
@@ -559,13 +566,16 @@ $('saveEdit').onclick=()=>{
   /* 3. 切換分店：載入那間店的菜單與號碼 */
   if(!oldCur&&newCur&&menuChanged){ls.set(mkey(newCur),MENU);dirty.menus=dirty.menus||{};dirty.menus[newCur]=1;saveDirty();}
   const renamedSame=oldCur&&newCur&&(blist.find(b=>b.name===newCur)||{}).from===oldCur;
-  if(oldCur!==newCur&&!renamedSame){loadMenu();order=[];cart={};store=fresh(null);ensureDay();save();}
+  if(oldCur!==newCur&&!renamedSame){loadMenu();order=[];cart={};
+    if(!oldCur&&store.branch==null){store.branch=newCur;store.orders.forEach(o=>{o.branch=newCur;});}   // 第一次選分店：之前點的單歸到這間店
+    else store=fresh(null);
+    ensureDay();save();}
   else if(renamedSame&&oldCur!==newCur){ls.set(mkey(newCur),MENU);store.branch=newCur;save();}
   order=order.filter(n=>has(ALL,n));Object.keys(cart).forEach(n=>{if(!has(ALL,n))delete cart[n];});
   /* 4. 雲端網址 */
   const apiChanged=newApi!==API;API=newApi;try{localStorage.setItem(AKEY,API);}catch(e){}
   close('editSheet');renderTabs();renderAll();
-  if(apiChanged||oldCur!==newCur){ensureDay();save();renderBar();init();}else flush();
+  if(apiChanged||oldCur!==newCur){ensureDay();save();backfill();renderBar();init();}else{backfill();flush();}
   renderSync();
 };
 $('resetMenu').onclick=()=>{
