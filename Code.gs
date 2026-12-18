@@ -1,6 +1,6 @@
 /**
  * 1988東山鴨頭 點餐系統・雲端後台（Google Apps Script）
- * 功能：接收訂單寫入試算表、各分店菜單與打烊時間、打烊後 30 分鐘結算並推送 Telegram、逐筆訂單保留 3 個月
+ * 功能：接收訂單寫入試算表、各分店菜單與打烊時間、打烊後 10 分鐘結算並推送 Telegram、逐筆訂單保留 3 個月
  *
  * 第一次使用：
  *  1. 專案設定 → 指令碼屬性：新增 TELEGRAM_TOKEN、TELEGRAM_CHAT_ID
@@ -10,7 +10,7 @@
 
 const TZ = 'Asia/Taipei';
 const KEEP_DAYS = 90;          // 逐筆訂單保留天數
-const SETTLE_DELAY_MIN = 30;   // 打烊後幾分鐘結算
+const SETTLE_DELAY_MIN = 10;   // 打烊後幾分鐘結算
 const SAFETY = 1.1;            // 叫貨建議安全係數
 const WEEKS = 4;               // 叫貨建議參考最近幾週
 
@@ -300,7 +300,7 @@ function writeMenus(all) {
   blocks.forEach((b, i) => { s.setColumnWidth(i * 3 + 1, 140); s.setColumnWidth(i * 3 + 2, 60); if (i < blocks.length - 1) s.setColumnWidth(i * 3 + 3, 24); });
 }
 
-/* ========== 打烊結算（每 10 分鐘檢查一次） ========== */
+/* ========== 打烊結算（每 5 分鐘檢查一次） ========== */
 function tick() {
   const now = new Date();
   branchTable().forEach(b => {
@@ -582,9 +582,9 @@ function setup() {
   const first = ss().getSheetByName('工作表1') || ss().getSheetByName('Sheet1');
   if (first && first.getLastRow() === 0 && ss().getSheets().length > 1) ss().deleteSheet(first);
   ScriptApp.getProjectTriggers().forEach(t => { if (['tick', 'cleanup'].includes(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('tick').timeBased().everyMinutes(10).create();
+  ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('cleanup').timeBased().atHour(4).everyDays(1).inTimezone(TZ).create();
-  Logger.log('完成：已建立工作表與排程（每 10 分鐘檢查打烊、每天凌晨 4 點整理）');
+  Logger.log('完成：已建立工作表與排程（每 5 分鐘檢查打烊、每天凌晨 4 點整理）');
 }
 
 function findChatId() {   // 先在 Telegram 對機器人說一句話，再執行這個函式
