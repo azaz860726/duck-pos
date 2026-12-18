@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>1988東山鴨頭點貨</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="鴨頭點貨">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#3d1f0f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="icon" href="../icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: 收攤後點貨用，快速、清楚、不出錯
+IDEA: 手寫叫貨單——日期在上、品名一行一行、數量寫在右邊
+PICTURE: 品項清單本身，數量欄是主角
+COLOUR and TYPE: 與點餐頁同系：滷汁深褐、辣椒紅、米白；Noto Sans TC
+LAYOUT: 頂部分店＋日期＋分頁，中間清單，底部固定完成列；完成後出叫貨單截圖
+*/
+:root{color-scheme:light;
+--bg:#ffffff;--card:#fff;--ink:#2a1710;--mute:#8a7466;--soy:#5a2f17;--soyd:#3d1f0f;
+--chili:#d7261e;--line:#eadfd3;--on:#fff3ea}
+.banner{background:#fff}.banner img{display:block;width:100%;max-width:900px;height:auto;margin:0 auto}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--chili);outline-offset:2px}
+header{position:sticky;top:0;z-index:5;background:var(--soyd);color:#fbeee2;padding:10px max(4vw,14px) 0}
+.top{display:flex;align-items:center;gap:8px}
+.top h1{font-size:20px;font-weight:900;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top2{display:flex;gap:8px;margin-top:8px}
+.pick{flex:1;min-height:44px;padding:4px 10px;border-radius:10px;border:0;background:rgba(255,255,255,.14);color:#fbeee2;font-weight:700;font-size:16px;color-scheme:dark}
+.pick option{color:#2a1710;background:#fff}
+.hb{min-height:44px;padding:0 13px;border-radius:22px;background:rgba(255,255,255,.12);font-size:14px;font-weight:700;white-space:nowrap}
+.tabs{display:flex;gap:4px;margin-top:10px}
+.tab{flex:1;min-height:48px;font-weight:700;font-size:15px;border-radius:12px 12px 0 0;color:#e8d3c3;line-height:1.2;padding:4px}
+.tab[aria-selected=true]{background:var(--bg);color:var(--ink)}
+main{padding:4px max(3vw,10px) 130px;max-width:720px;margin:0 auto}
+.row{display:flex;align-items:center;gap:6px;padding:9px 2px;border-bottom:1px solid var(--line)}
+.nmw{flex:1;line-height:1.25}
+.nm{display:block;font-size:17px;font-weight:700}
+.row.has .nm{color:var(--chili)}
+.star{color:var(--chili);font-weight:900;margin-right:1px}
+.spec{display:block;font-size:12px;color:var(--mute);font-weight:500;margin-top:2px}
+.unit{flex:none;width:44px;height:44px;border-radius:12px;border:2px solid var(--soy);color:var(--soy);font-size:16px;font-weight:900;background:var(--card)}
+.unit.alt{background:var(--soy);color:#fff}
+.step{display:flex;align-items:center;gap:4px;flex:none}
+.step button{width:44px;height:44px;border-radius:12px;background:var(--card);border:2px solid var(--line);font-size:22px;font-weight:700}
+.step button:active{background:var(--on)}
+.step input{width:56px;height:44px;text-align:center;font-size:19px;font-weight:900;border-radius:12px;border:2px solid var(--line);background:var(--card);font-variant-numeric:tabular-nums;padding:0}
+.row.has input{border-color:var(--chili)}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);
+  padding:10px max(4vw,14px) calc(10px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;box-shadow:0 -6px 18px rgba(0,0,0,.08)}
+.sum{flex:1}.sum small{display:block;color:var(--mute);font-size:13px;line-height:1.3}.sum strong{font-size:22px;font-weight:900}
+.sync{display:block;font-size:12px;color:var(--mute);line-height:1.3}
+.sync.warn{color:var(--chili)}
+.go{min-height:56px;padding:0 22px;border-radius:14px;background:var(--chili);color:#fff;font-size:18px;font-weight:900}
+.go:disabled{background:var(--line);color:var(--mute)}
+.ghost{min-height:48px;padding:0 14px;border-radius:12px;border:2px solid var(--line);font-weight:700}
+.sheet{position:fixed;inset:0;z-index:10;display:none;background:rgba(20,10,5,.5)}
+.sheet.open{display:flex;align-items:flex-end;justify-content:center}
+.panel{width:100%;max-width:640px;max-height:92vh;overflow:auto;background:var(--bg);border-radius:20px 20px 0 0;
+  padding:18px max(4vw,16px) calc(18px + env(safe-area-inset-bottom));animation:up .2s ease-out}
+@keyframes up{from{transform:translateY(40px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.panel{animation:none}}
+.ph{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px}
+.ph h2{font-size:22px;margin:0;font-weight:900}
+.x{width:44px;height:44px;border-radius:22px;font-size:24px;background:var(--card)}
+.slip{background:var(--card);border:2px dashed var(--line);border-radius:16px;padding:16px 18px}
+.slip .d{font-size:20px;font-weight:900;color:var(--soy);margin-bottom:6px}
+.slip div.l{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:17px}
+.slip b{font-variant-numeric:tabular-nums}
+.act{display:flex;gap:10px;margin-top:14px}.act .go{flex:1}
+.msg{color:var(--chili);font-size:14px;min-height:20px;margin:8px 0 0}
+.rec{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:10px 14px;margin-bottom:8px;border-radius:12px;background:var(--card);border:1px solid var(--line);text-align:left}
+.rec b{flex:1;font-size:18px}.rec span{color:var(--mute);font-size:14px}
+.empty{color:var(--mute);text-align:center;padding:30px 0}
+.note{font-size:13px;color:var(--mute);text-align:center;margin-top:14px}
+#shotView{position:fixed;inset:0;z-index:30;background:var(--bg);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:hidden}
+#shotView[hidden]{display:none}
+#shotClose{position:absolute;top:calc(6px + env(safe-area-inset-top));right:8px;min-height:36px;padding:0 12px;border-radius:18px;font-size:13px;color:var(--mute);border:1px solid var(--line);background:var(--card);z-index:1}
+#shotBox{height:100%;overflow:hidden;font-size:24px;line-height:1.3}
+#shotBox .t{font-size:1.15em;font-weight:900;color:var(--soy);padding-right:70px}
+#shotBox .t small{font-size:.6em;color:var(--mute);font-weight:700;margin-left:.4em}
+#shotBox h4{margin:.5em 0 .2em;font-size:.7em;color:var(--chili);border-bottom:2px solid var(--chili);padding-bottom:.1em}
+#shotBox .g{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));column-gap:1em}
+#shotBox .g span{overflow-wrap:anywhere}
+#shotBox .g .z{color:var(--mute);font-weight:500}
+#shotBox .g .z b{font-weight:500}
+#shotBox .g div{display:flex;justify-content:space-between;gap:.4em;padding:.12em 0;border-bottom:1px solid var(--line);font-weight:700}
+#shotBox .g b{font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+#start{position:fixed;inset:0;z-index:40;background:#fff;color:var(--ink);overflow:auto;display:flex;flex-direction:column;justify-content:center;gap:14px;
+  padding:calc(24px + env(safe-area-inset-top)) max(6vw,18px) calc(24px + env(safe-area-inset-bottom))}
+#start[hidden]{display:none}
+#start h1{margin:0;font-size:clamp(30px,8vw,44px);font-weight:900;line-height:1.1}
+#start p{margin:0 0 8px;color:var(--mute);font-size:17px}
+#start img{display:block;width:100%;max-width:560px;height:auto}
+.mode{display:flex;flex-direction:column;gap:4px;text-align:left;padding:22px 20px;border-radius:18px;background:#fff;color:var(--ink);border:2px solid var(--line);border-left:8px solid var(--chili);max-width:560px;width:100%}
+.mode b{font-size:26px;font-weight:900}
+.mode span{font-size:15px;color:var(--mute)}
+.mode:active{transform:scale(.98)}
+h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
+.eitem{padding:10px 0;border-bottom:1px solid var(--line)}
+.erow{display:flex;align-items:center;gap:8px}
+.erow+.erow{margin-top:8px}
+.en{flex:1;min-height:44px;font-size:17px;font-weight:700;padding:6px 10px;border-radius:10px;border:2px solid var(--line);background:var(--card)}
+.en:focus{outline:3px solid var(--chili);outline-offset:1px}
+.ep{width:64px;min-height:40px;text-align:center;font-size:16px;font-weight:700;border-radius:10px;border:2px solid var(--line);background:var(--card)}
+.elab{font-size:14px;color:var(--mute);font-weight:700}
+.five{min-height:40px;padding:0 12px;border-radius:10px;border:2px solid var(--line);font-size:14px;font-weight:700;color:var(--mute);margin-left:auto}
+.five.on{border-color:var(--chili);color:var(--chili);background:var(--on)}
+.del{min-width:64px;min-height:44px;padding:0 8px;border-radius:10px;border:2px solid var(--line);font-size:14px;font-weight:700;color:var(--mute);white-space:nowrap}
+.del.arm{background:var(--chili);border-color:var(--chili);color:#fff}
+.addrow{width:100%;min-height:50px;margin-top:8px;border-radius:12px;border:2px dashed var(--soy);color:var(--soy);font-weight:900;font-size:16px}
+.save{min-height:44px;padding:0 18px;border-radius:12px;background:var(--chili);color:#fff;font-weight:900}
+.api{width:100%;min-height:44px;padding:6px 10px;border-radius:10px;border:2px solid var(--line);background:var(--card);font-size:14px}
+</style>
+</head>
+<body>
+<div class="banner"><img src="../banner.jpg" alt="1988東山鴨頭" width="1200" height="400"></div>
+<header>
+  <div class="top">
+    <h1 id="modeTitle">點貨</h1>
+    <button class="hb" id="switchMode">切換</button>
+    <button class="hb" id="openEdit">編輯</button>
+    <button class="hb" id="openHist">紀錄</button>
+  </div>
+  <div class="top2">
+    <select class="pick" id="branch" aria-label="分店"></select>
+    <input type="date" class="pick" id="date" aria-label="日期">
+  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+</header>
+<main id="list"></main>
+
+<div class="bar">
+  <div class="sum"><small id="dLabel"></small><strong id="cnt">0 項</strong><span class="sync" id="sync"></span></div>
+  <button class="ghost" id="askClear">清空</button>
+  <button class="go" id="done" disabled>完成</button>
+</div>
+
+<div class="sheet" id="slipSheet"><div class="panel">
+  <div class="ph"><h2 id="slipTitle">進貨單</h2><button class="x" data-close="slipSheet" aria-label="關閉">×</button></div>
+  <div class="slip" id="slip"></div>
+  <div class="act"><button class="ghost" data-close="slipSheet">回去改</button><button class="go" id="shot">截圖模式</button></div>
+  <p class="note">截圖模式會把清單排滿一個畫面，再用手機的截圖鍵截圖即可</p>
+</div></div>
+
+<div id="start">
+  <img src="../banner.jpg" alt="1988東山鴨頭" width="1200" height="400">
+  <h1>1988東山鴨頭點貨</h1>
+  <p>這次要點哪一種？</p>
+  <button class="mode" data-mode="count"><b>庫存盤點</b><span>清點店裡還剩多少，完成後全部品項一次預覽</span></button>
+  <button class="mode" data-mode="order"><b>進貨叫貨</b><span>只填要叫的貨，整理成進貨單</span></button>
+</div>
+
+<div id="shotView" hidden>
+  <button id="shotClose" aria-label="關閉截圖模式">關閉</button>
+  <div id="shotBox"></div>
+</div>
+
+<div class="sheet" id="clearSheet"><div class="panel">
+  <h2 style="margin:0 0 8px">清空這一天的數量？</h2>
+  <p id="clearTxt" style="margin:0;color:var(--mute)"></p>
+  <div class="act"><button class="ghost" data-close="clearSheet">取消</button><button class="go" id="doClear">清空</button></div>
+</div></div>
+
+<div class="sheet" id="histSheet"><div class="panel">
+  <div class="ph"><h2 id="histTitle">紀錄</h2><button class="x" data-close="histSheet" aria-label="關閉">×</button></div>
+  <div id="histList"></div>
+  <p class="note" id="histNote"></p>
+</div></div>
+
+<div class="sheet" id="editSheet"><div class="panel">
+  <div class="ph"><h2 id="editTitle">編輯品項</h2><div class="act" style="margin:0"><button class="save" id="saveEdit">儲存</button><button class="x" data-close="editSheet" aria-label="關閉">×</button></div></div>
+  <p class="note" style="text-align:left" id="editHelp"></p>
+  <p class="msg" id="editMsg"></p>
+  <div id="editList"></div>
+  <button class="ghost" id="resetMenu" style="width:100%;margin-top:18px">恢復原始品項</button>
+  <h3>雲端網址</h3>
+  <input class="api" id="apiUrl" placeholder="貼上 Apps Script 網址（跟點餐 App 同一個）" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="note" style="text-align:left">設定好之後，叫貨和盤點會自動上傳到 Google 試算表的「叫貨紀錄」「盤點紀錄」。</p>
+</div></div>
+
+<script>
+{
+/* ---- 預設品項：叫貨、盤點各一份（各分店共用）。per＝1 包幾份；five＝可叫 5 份（品名前加 *）；w＝份的叫法 ---- */
+const it=(n,per=10,five=false,w='份')=>({n,per,five,w});
+const DEFAULT={
+ order:[
+  {id:'duck',name:'鴨類・內臟',items:[it('鴨頭(整支)',5,false,'支'),it('無皮脖子'),it('鴨翅'),it('鴨肝',10,true),it('鴨胗',10,true),it('胗頭',10,true),
+    it('鴨舌',10,true),it('大腸',10,true),it('腳筋',10,true),it('雞皮'),it('鴨皮'),it('雞心'),it('尾椎')]},
+  {id:'tofu',name:'豆製品・火鍋料',items:[it('米血',48),it('黑輪'),it('大豆干'),it('小豆干'),it('豆皮'),it('百頁'),it('鳥蛋',25),it('海帶'),
+    it('芋粿'),it('貢丸'),it('黃金魚蛋'),it('熱狗',10,true),it('鑫鑫腸')]},
+  {id:'veg',name:'蔬菜',items:[it('玉米筍'),it('杏鮑菇'),it('節瓜'),it('小黃瓜'),it('四季豆')]}
+ ],
+ count:[
+  {id:'duck',name:'鴨類・內臟',items:[it('鴨頭(整支)',5,false,'支'),it('鴨頭(只有頭)',5,false,'支'),it('無皮脖子'),it('有皮脖子'),it('鴨翅'),it('鴨肝'),it('鴨胗'),it('胗頭'),
+    it('鴨舌'),it('大腸'),it('腳筋'),it('雞皮'),it('鴨皮'),it('雞心'),it('尾椎')]},
+  {id:'tofu',name:'豆製品・火鍋料',items:[it('米血',48),it('黑輪'),it('大豆干'),it('小豆干'),it('豆皮'),it('百頁'),it('鳥蛋',25),it('海帶'),
+    it('芋粿'),it('貢丸'),it('黃金魚蛋'),it('熱狗'),it('鑫鑫腸')]},
+  {id:'veg',name:'蔬菜',items:[it('玉米筍'),it('杏鮑菇'),it('節瓜'),it('小黃瓜'),it('四季豆')]}
+ ]
+};
+const clone=o=>JSON.parse(JSON.stringify(o));
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
+const today=()=>new Date().toLocaleDateString('sv-SE');
+const fmt=d=>{const [y,m,dd]=d.split('-');const w='日一二三四五六'[new Date(+y,m-1,+dd).getDay()];return `${y}/${m}/${dd}（${w}）`;};
+const MODES={count:{t:'庫存盤點',slip:'庫存單',type:'盤點'},order:{t:'進貨叫貨',slip:'進貨單',type:'叫貨'}};
+
+/* ---- 品項清單 ---- */
+const LKEY='duckstock2-lists',LDIRTY='duckstock2-lists-dirty';
+const validCats=m=>Array.isArray(m)&&m.length===3&&m.every((c,i)=>c&&c.id===DEFAULT.order[i].id&&Array.isArray(c.items)&&c.items.every(x=>x&&typeof x.n==='string'));
+const validLists=L=>L&&validCats(L.order)&&validCats(L.count);
+let LISTS=ls.get(LKEY);if(!validLists(LISTS))LISTS=clone(DEFAULT);
+const saveLists=()=>ls.set(LKEY,LISTS);
+const cats=()=>LISTS[mode];
+const allItems=()=>cats().flatMap(c=>c.items);
+const itemOf=n=>allItems().find(x=>x.n===n);
+const ulabel=(u,x)=>u==='包'?'包':(x?x.w:'份');
+const stepOf=(x,u)=>u!=='包'&&mode==='order'&&x&&(x.five||x.per===5)?5:1;
+
+/* ---- 分店與雲端 ---- */
+const AKEY='duckpos-api',BKEY='duckstock2-branch',BLKEY='duckstock2-branches';
+let API='';
+{const q=new URLSearchParams(location.search).get('api');API=(q||localStorage.getItem(AKEY)||'').trim();
+ if(q){try{localStorage.setItem(AKEY,API);}catch(e){}history.replaceState(null,'',location.pathname);}}
+let BRANCHES=ls.get(BLKEY)||[];
+if(!BRANCHES.length){const p=ls.get('duckpos-branch-v1');if(p&&Array.isArray(p.list))BRANCHES=p.list.map(x=>typeof x==='string'?x:String(x.name)).filter(Boolean);}
+let branch=localStorage.getItem(BKEY)||'';
+if(!BRANCHES.includes(branch)){const p=ls.get('duckpos-branch-v1');branch=p&&BRANCHES.includes(p.cur)?p.cur:(BRANCHES[0]||'');}
+async function api(action,data){
+  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),20000);
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',
+      body:JSON.stringify(Object.assign({action},data||{})),signal:ctl.signal,redirect:'follow'});
+    if(!r.ok)throw new Error('雲端沒有回應（'+r.status+'）');
+    let j;try{j=await r.json();}catch(e){throw new Error('雲端回應格式錯誤，請檢查網址');}
+    if(!j||!j.ok)throw new Error((j&&j.error)||'雲端回應錯誤');
+    return j;
+  }catch(e){throw new Error(e.name==='AbortError'?'連線逾時':/fetch|network|load/i.test(e.message)?'連不上網路':(e.message||'連線失敗'));}
+  finally{clearTimeout(t);}
+}
+
+/* ---- 紀錄：{分店: {order:{日期:{品名:{q,u}}}, count:{...}}}；待上傳：{分店|類型|日期: 1} ---- */
+const DKEY='duckstock2-data',OKEY='duckstock2-outbox';
+let DATA=ls.get(DKEY)||{};
+let OUT=ls.get(OKEY)||{};
+const saveData=()=>ls.set(DKEY,DATA),saveOut=()=>ls.set(OKEY,OUT);
+const bdb=()=>{const b=DATA[branch]||(DATA[branch]={order:{},count:{}});b.order=b.order||{};b.count=b.count||{};return b;};
+const db=()=>bdb()[mode];
+let mode='order',tab='duck',date=today(),syncMsg='',syncWarn=false;
+const day=()=>db()[date]||{};
+const qOf=n=>{const e=day()[n];return e&&e.q>0?e.q:0;};
+const uOf=n=>{const e=day()[n];return e&&e.u?e.u:'包';};
+const filled=()=>{const r=day(),o=allItems().map(x=>x.n);return o.filter(n=>qOf(n)>0).concat(Object.keys(r).filter(n=>qOf(n)>0&&!o.includes(n)));};
+const amount=n=>{const x=itemOf(n);return qOf(n)+ulabel(uOf(n),x);};
+
+function renderTabs(){$('tabs').innerHTML=cats().map(c=>`<button class="tab" role="tab" data-tab="${c.id}" aria-selected="${c.id===tab}">${esc(c.name)}</button>`).join('');}
+function renderList(){
+  const its=cats().find(c=>c.id===tab).items;
+  if(!its.length){$('list').innerHTML='<p class="empty">這個分類沒有品項，按上方「編輯」新增</p>';return;}
+  $('list').innerHTML=its.map(x=>{const n=x.n,q=qOf(n),u=uOf(n);
+    return `<div class="row${q?' has':''}"><span class="nmw"><span class="nm">${mode==='order'&&x.five?'<span class="star">*</span>':''}${esc(n)}</span>
+    <span class="spec">1包=${x.per}${esc(x.w)}</span></span>
+    <button class="unit${u==='包'?'':' alt'}" data-unit="${esc(n)}" aria-label="${esc(n)} 單位：${esc(ulabel(u,x))}，按一下切換">${esc(ulabel(u,x))}</button>
+    <div class="step"><button data-dec="${esc(n)}" aria-label="${esc(n)} 減少">−</button>
+    <input type="number" inputmode="numeric" min="0" step="1" data-q="${esc(n)}" value="${q||''}" placeholder="0" aria-label="${esc(n)} 數量">
+    <button data-inc="${esc(n)}" aria-label="${esc(n)} 增加">+</button></div></div>`;}).join('');
+}
+function renderSync(){
+  const pend=Object.keys(OUT).length;
+  let t,w=false;
+  if(!branch){t='尚未選分店：只存在這支手機';w=true;}
+  else if(!API){t='未設定雲端網址：只存在這支手機（到「編輯」設定）';w=true;}
+  else if(syncMsg){t=syncMsg;w=syncWarn;}
+  else t=pend?`${pend} 筆待上傳…`:'已同步到雲端';
+  $('sync').textContent=t;$('sync').classList.toggle('warn',w);
+}
+function renderBar(){
+  const f=filled(),st=mode==='count';
+  $('cnt').textContent=st?`${f.length} / ${allItems().length} 項`:f.length+' 項';
+  $('dLabel').textContent=(branch?branch+'・':'')+fmt(date)+(st?' 有庫存':' 已填');
+  $('done').disabled=!st&&!f.length;
+  $('done').textContent=st?'預覽全部':'完成';
+  renderSync();
+}
+function renderBranch(){
+  $('branch').innerHTML=BRANCHES.length?BRANCHES.map(b=>`<option${b===branch?' selected':''}>${esc(b)}</option>`).join(''):'<option value="">（尚未設定分店）</option>';
+}
+function renderAll(){renderBranch();renderTabs();renderList();renderBar();}
+
+/* ---- 改數量／單位 ---- */
+function setEntry(n,q,u){
+  q=Math.max(0,Math.floor(Number(q)||0));
+  const d=db(),r=d[date]||(d[date]={}),prev=r[n]||{};
+  u=u||prev.u||'包';
+  if(q||u!=='包')r[n]={q,u};else delete r[n];
+  if(!Object.keys(r).length)delete d[date];
+  saveData();queue();renderBar();
+}
+function bump(n,dir){
+  const x=itemOf(n),u=uOf(n),s=stepOf(x,u),q=qOf(n);
+  const nq=s===1?q+dir:(dir>0?Math.floor(q/s)*s+s:Math.ceil(q/s)*s-s);
+  setEntry(n,nq);renderList();
+}
+
+/* ---- 上傳：改完 2 秒後自動送，同一天整批覆蓋 ---- */
+let timer=null,busy=false;
+function queue(){
+  if(!branch)return;
+  OUT[branch+'|'+mode+'|'+date]=Date.now();saveOut();
+  clearTimeout(timer);timer=setTimeout(flush,2000);
+}
+function payload(b,m,d){
+  const r=((DATA[b]||{})[m]||{})[d]||{},L=LISTS[m];
+  const items=[];
+  const add=(c,n)=>{const e=r[n];if(!e||!(e.q>0))return;const x=L.flatMap(k=>k.items).find(y=>y.n===n);
+    items.push({c,n,q:e.q,u:ulabel(e.u,x),s:e.u==='包'?e.q*(x?x.per:1):e.q});};
+  L.forEach(c=>c.items.forEach(x=>add(c.name,x.n)));
+  const known=new Set(L.flatMap(c=>c.items.map(x=>x.n)));
+  Object.keys(r).filter(n=>!known.has(n)).forEach(n=>add('其他',n));
+  return {branch:b,type:m,date:d,items};
+}
+async function flush(){
+  clearTimeout(timer);
+  if(busy||!API)return renderSync();
+  busy=true;
+  try{
+    if(ls.get(LDIRTY)){await api('stockSaveItems',{lists:LISTS});localStorage.removeItem(LDIRTY);}
+    for(const k of Object.keys(OUT)){
+      const stamp=OUT[k],[b,m,d]=k.split('|');
+      if(!b)continue;
+      await api('stockSave',payload(b,m,d));
+      if(OUT[k]===stamp){delete OUT[k];saveOut();}
+    }
+    syncMsg='';syncWarn=false;
+  }catch(e){syncMsg='上傳失敗：'+e.message+'（有網路時會自動再試）';syncWarn=true;}
+  busy=false;renderSync();
+  if(!syncWarn&&Object.keys(OUT).some(k=>!k.startsWith('|')))timer=setTimeout(flush,1000);
+}
+// 從雲端拿分店清單、品項清單、這間店的紀錄（還沒上傳的不覆蓋）
+async function pull(){
+  if(!API)return renderSync();
+  try{
+    const j=await api('stockInit',{branch});
+    if(Array.isArray(j.branches)&&j.branches.length){
+      BRANCHES=j.branches.map(String);ls.set(BLKEY,BRANCHES);
+      if(!BRANCHES.includes(branch)){branch=BRANCHES[0];localStorage.setItem(BKEY,branch);return pull();}
+    }
+    if(j.lists&&validLists(j.lists)&&!ls.get(LDIRTY)){LISTS=j.lists;saveLists();}
+    else if(!j.lists){ls.set(LDIRTY,1);}
+    if(j.records&&branch){
+      const b=bdb();
+      ['order','count'].forEach(m=>{
+        const cloud=j.records[m]||{},mine=b[m];
+        const pend=d=>OUT[branch+'|'+m+'|'+d];
+        Object.keys(mine).forEach(d=>{if(!pend(d)&&!cloud[d])delete mine[d];});
+        Object.keys(cloud).forEach(d=>{if(!pend(d))mine[d]=cloud[d];});
+      });
+      saveData();
+    }
+    syncMsg='';syncWarn=false;
+  }catch(e){syncMsg='連不上雲端：'+e.message;syncWarn=true;}
+  if(!cats().some(c=>c.id===tab))tab=cats()[0].id;
+  renderAll();flush();
+}
+
+/* ---- 事件 ---- */
+function open(id){$(id).classList.add('open');}
+function close(id){$(id).classList.remove('open');}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+  if(d.tab){tab=d.tab;renderTabs();renderList();window.scrollTo(0,0);}
+  else if(d.inc)bump(d.inc,1);
+  else if(d.dec)bump(d.dec,-1);
+  else if(d.unit){const n=d.unit,u=uOf(n)==='包'?'份':'包',s=stepOf(itemOf(n),u);setEntry(n,Math.ceil(qOf(n)/s)*s,u);renderList();}
+  else if(d.close)close(d.close);
+  else if(d.mode)setMode(d.mode);
+  else if(d.day){date=d.day;$('date').value=date;close('histSheet');renderList();renderBar();}
+});
+$('list').addEventListener('input',e=>{const i=e.target;if(i.dataset.q){setEntry(i.dataset.q,i.value);i.closest('.row').classList.toggle('has',Number(i.value)>0);}});
+// 可叫 5 份的品項用「份」叫時，打完數字自動補到 5 的倍數
+$('list').addEventListener('change',e=>{const i=e.target,n=i.dataset.q;if(!n)return;
+  const s=stepOf(itemOf(n),uOf(n)),q=qOf(n);if(s>1&&q%s){setEntry(n,Math.ceil(q/s)*s);i.value=qOf(n);}});
+$('list').addEventListener('focusin',e=>{if(e.target.dataset.q)e.target.select();});
+$('date').addEventListener('change',e=>{date=e.target.value||today();e.target.value=date;renderList();renderBar();});
+$('branch').addEventListener('change',e=>{branch=e.target.value;try{localStorage.setItem(BKEY,branch);}catch(x){}renderAll();pull();});
+function setMode(m){
+  mode=m;
+  $('modeTitle').textContent=MODES[m].t;$('slipTitle').textContent=MODES[m].slip;$('histTitle').textContent=MODES[m].t+'紀錄';
+  $('start').hidden=true;tab=cats()[0].id;renderTabs();renderList();renderBar();window.scrollTo(0,0);
+}
+$('switchMode').onclick=()=>{$('start').hidden=false;};
+$('done').onclick=()=>{
+  flush();
+  if(mode==='count'){$('shotView').hidden=false;renderShot();return;}
+  $('slip').innerHTML=`<div class="d">${branch?esc(branch)+'　':''}${fmt(date)}</div>`+filled().map(n=>`<div class="l"><span>${esc(n)}</span><b>${esc(amount(n))}</b></div>`).join('');
+  open('slipSheet');
+};
+function fitShot(){
+  const box=$('shotBox');let best={fs:0,c:2};
+  for(const c of (mode==='count'?[2,3]:[2])){
+    box.style.setProperty('--cols',c);let fs=30;box.style.fontSize=fs+'px';
+    while(fs>9&&box.scrollHeight>box.clientHeight+1){fs-=1;box.style.fontSize=fs+'px';}
+    if(fs>best.fs)best={fs,c};
+  }
+  box.style.setProperty('--cols',best.c);box.style.fontSize=best.fs+'px';
+}
+function renderShot(){
+  const f=filled(),st=mode==='count';
+  const cell=n=>`<div${qOf(n)>0?'':' class="z"'}><span>${esc(n)}</span><b>${qOf(n)>0?esc(amount(n)):0}</b></div>`;
+  $('shotBox').innerHTML=`<div class="t">${MODES[mode].slip} ${branch?esc(branch)+' ':''}${esc(fmt(date))}<small>${st?`有庫存 ${f.length} / ${allItems().length} 項`:`共 ${f.length} 項`}</small></div>`+
+    cats().map(c=>{const its=c.items.map(x=>x.n).filter(n=>st||qOf(n)>0);if(!its.length)return '';
+      return `<h4>${esc(c.name)}</h4><div class="g">${its.map(cell).join('')}</div>`;}).join('')+
+    (()=>{const o=allItems().map(x=>x.n),ex=f.filter(n=>!o.includes(n));return ex.length?`<h4>其他</h4><div class="g">${ex.map(cell).join('')}</div>`:'';})();
+  fitShot();
+}
+$('shot').onclick=()=>{close('slipSheet');$('shotView').hidden=false;renderShot();};
+$('shotClose').onclick=()=>{$('shotView').hidden=true;};
+const shotRO=new ResizeObserver(()=>{if(!$('shotView').hidden)fitShot();});shotRO.observe($('shotView'));
+$('askClear').onclick=()=>{if(!filled().length)return;$('clearTxt').textContent=(branch?branch+' ':'')+fmt(date)+' 已填的 '+filled().length+' 項會全部清除，雲端的這一天也會一起清掉。';open('clearSheet');};
+$('doClear').onclick=()=>{delete db()[date];saveData();queue();close('clearSheet');renderList();renderBar();};
+$('openHist').onclick=()=>{
+  const d=db(),days=Object.keys(d).filter(k=>Object.values(d[k]).some(e=>e&&e.q>0)).sort().reverse();
+  $('histList').innerHTML=days.length?days.map(k=>`<button class="rec" data-day="${esc(k)}"><b>${fmt(k)}</b><span>${Object.values(d[k]).filter(e=>e&&e.q>0).length} 項</span></button>`).join(''):'<p class="empty">還沒有紀錄</p>';
+  $('histNote').textContent=(branch?`分店：${branch}。`:'')+(API?'顯示最近 120 天，完整紀錄在試算表。':'紀錄只存在這支手機，設定雲端網址後會上傳。');
+  open('histSheet');
+};
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s&&s.id!=='editSheet')close(s.id);}));
+addEventListener('online',()=>flush());
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pull();});
+
+/* ---- 編輯品項（目前模式那一份）：在草稿上改，按儲存才套用 ---- */
+let draft=null,delArm=null,resetArmed=false;
+function renderEdit(){
+  const ord=mode==='order';
+  $('editList').innerHTML=draft.map((c,ci)=>`<h3>${esc(c.name)}（${c.items.length}）</h3>`+
+    c.items.map((x,ii)=>{const k=ci+':'+ii,arm=delArm===k;
+      return `<div class="eitem"><div class="erow"><input class="en" data-ci="${ci}" data-ii="${ii}" data-f="n" value="${esc(x.n)}" placeholder="品名" aria-label="品名">
+      <button class="del${arm?' arm':''}" data-del="${k}">${arm?'確定刪除':'刪除'}</button></div>
+      <div class="erow"><span class="elab">1包＝</span><input class="ep" type="number" inputmode="numeric" min="1" data-ci="${ci}" data-ii="${ii}" data-f="per" value="${x.per}" aria-label="${esc(x.n)} 1 包幾${esc(x.w)}"><span class="elab">${esc(x.w)}</span>
+      ${ord?`<button class="five${x.five?' on':''}" data-five="${k}" aria-pressed="${x.five}">${x.five?'* 可叫5份':'不可叫5份'}</button>`:''}</div></div>`;}).join('')+
+    `<button class="addrow" data-addc="${ci}">＋ 新增「${esc(c.name)}」品項</button>`).join('');
+}
+$('editList').addEventListener('input',e=>{const d=e.target.dataset;if(d.ci===undefined)return;const x=draft[+d.ci].items[+d.ii];
+  if(d.f==='per')x.per=e.target.value;else x.n=e.target.value;});
+$('editList').addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+  if(d.del){
+    if(delArm===d.del){const [ci,ii]=d.del.split(':').map(Number);draft[ci].items.splice(ii,1);delArm=null;}
+    else delArm=d.del;
+    renderEdit();
+  }else if(d.five){const [ci,ii]=d.five.split(':').map(Number);const x=draft[ci].items[ii];x.five=!x.five;renderEdit();}
+  else if(d.addc){
+    const ci=+d.addc;delArm=null;draft[ci].items.push(it(''));renderEdit();
+    const ins=$('editList').querySelectorAll(`.en[data-ci="${ci}"]`);const last=ins[ins.length-1];
+    if(last){last.focus();last.scrollIntoView({block:'center'});}
+  }
+});
+$('editSheet').addEventListener('click',e=>{if(delArm!==null&&!e.target.closest('.del')&&!e.target.closest('.addrow')){delArm=null;renderEdit();}});
+$('openEdit').onclick=()=>{
+  draft=clone(cats());delArm=null;resetArmed=false;
+  $('editTitle').textContent='編輯'+(mode==='order'?'叫貨':'盤點')+'品項';
+  $('editHelp').textContent=`這裡改的是「${MODES[mode].t}」的品項，各分店共用。可改品名、1 包幾份${mode==='order'?'、可不可以叫 5 份（品名前會出現 *）':''}，新增或刪除。刪除要按兩下確認。按「儲存」才會生效。改名後，以前的紀錄還是舊名字。`;
+  $('resetMenu').textContent='恢復原始品項';$('editMsg').textContent='';$('apiUrl').value=API;renderEdit();open('editSheet');
+};
+$('saveEdit').onclick=()=>{
+  const seen=new Set();let err='';
+  draft.forEach(c=>c.items.forEach(x=>{const n=x.n.trim(),p=Number(x.per);
+    if(!n)err=err||`「${c.name}」有品項沒填品名（不要的請刪除）`;
+    else if(seen.has(n))err=err||`「${n}」重複了，品名不能一樣`;
+    else if(!(p>=1)||Math.floor(p)!==p)err=err||`「${n}」的 1 包幾份要填 1 以上的整數`;
+    seen.add(n);}));
+  if(err){$('editMsg').textContent=err;return;}
+  const changed=JSON.stringify(draft.map(c=>c.items.map(x=>[x.n.trim(),+x.per,!!x.five,x.w])))!==JSON.stringify(cats().map(c=>c.items.map(x=>[x.n,x.per,!!x.five,x.w])));
+  if(changed){
+    LISTS[mode]=draft.map(c=>({id:c.id,name:c.name,items:c.items.map(x=>({n:x.n.trim(),per:+x.per,five:mode==='order'&&!!x.five,w:x.w||'份'}))}));
+    saveLists();ls.set(LDIRTY,1);
+  }
+  const url=$('apiUrl').value.trim();
+  const urlChanged=url!==API;
+  if(urlChanged){API=url;try{localStorage.setItem(AKEY,API);}catch(e){}}
+  close('editSheet');
+  if(!cats().some(c=>c.id===tab))tab=cats()[0].id;
+  renderAll();
+  if(urlChanged)pull();else if(changed)flush();
+};
+$('resetMenu').onclick=()=>{
+  if(!resetArmed){resetArmed=true;$('resetMenu').textContent='再按一次確認（按儲存後才生效）';return;}
+  resetArmed=false;$('resetMenu').textContent='恢復原始品項';
+  draft=clone(DEFAULT[mode]);delArm=null;renderEdit();
+  $('editMsg').textContent='已換回原始品項，按「儲存」套用';
+};
+
+$('date').value=date;setMode('order');$('start').hidden=false;
+renderBranch();pull();
+if('serviceWorker' in navigator){addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});}
+}
+</script>
+</body>
+</html>
