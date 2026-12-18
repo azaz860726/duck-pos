@@ -17,10 +17,12 @@ const WEEKS = 4;               // 叫貨建議參考最近幾週
 // 原始資料（隱藏分頁，程式讀寫用）
 const SH = {
   BRANCH: '分店設定', MENU: '資料_菜單', ORDER: '資料_訂單', DAILY: '資料_每日統計', DITEM: '資料_每日品項',
-  MONTHLY: '資料_每月統計', MITEM: '資料_每月品項', ERROR: '錯誤紀錄'
+  MONTHLY: '資料_每月統計', MITEM: '資料_每月品項', ERROR: '錯誤紀錄',
+  SITEM: '資料_點貨品項', STOCK: '資料_點貨'
 };
 // 顯示用分頁：B1 下拉選分店，下面用公式帶出該店資料
-const VIEW = { ORDER: '訂單', DAILY: '每日統計', DITEM: '每日品項', MONTHLY: '每月統計', MITEM: '每月品項', MENU: '菜單', CHART: '圖表' };
+const VIEW = { ORDER: '訂單', DAILY: '每日統計', DITEM: '每日品項', MONTHLY: '每月統計', MITEM: '每月品項', MENU: '菜單', CHART: '圖表',
+  SORDER: '叫貨紀錄', SCOUNT: '盤點紀錄' };
 const ALL = '全部分店';
 const HEAD = {
   [SH.BRANCH]: ['分店', '打烊時間', '目前場次', '本場最後一號', '上次結算', '底色', 'Telegram通知', '報表內容'],
@@ -30,8 +32,12 @@ const HEAD = {
   [SH.DITEM]: ['營業日', '星期', '分店', '分類', '品項', '份數'],
   [SH.MONTHLY]: ['月份', '分店', '營業天數', '單數', '營業額'],
   [SH.MITEM]: ['月份', '分店', '分類', '品項', '份數'],
-  [SH.ERROR]: ['時間', '動作', '訊息']
+  [SH.ERROR]: ['時間', '動作', '訊息'],
+  [SH.SITEM]: ['清單', '分類ID', '分類', '品名', '每包份數', '可叫5份', '計量詞', '排序'],
+  [SH.STOCK]: ['日期', '分店', '類型', '分類', '品項', '數量', '單位', '換算份數', '上傳時間']
 };
+const STOCK_KEEP_DAYS = 120;   // 點貨頁「紀錄」帶回手機的天數（試算表本身不刪）
+const STYPE = { order: '叫貨', count: '盤點' };
 const O_UP = 9, O_JSON = 10;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）
 const CATS = [['duck', '鴨類・內臟'], ['tofu', '豆製品・火鍋料'], ['veg', '蔬菜']];
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -117,7 +123,7 @@ function paintRows(s, startRow, data, col, width, colors) {
 }
 function repaintAll() {
   const m = colorMap();
-  [[SH.BRANCH, 0], [SH.ORDER, 1], [SH.DAILY, 2], [SH.DITEM, 2], [SH.MONTHLY, 1], [SH.MITEM, 1]].forEach(([n, c]) => {
+  [[SH.BRANCH, 0], [SH.ORDER, 1], [SH.DAILY, 2], [SH.DITEM, 2], [SH.MONTHLY, 1], [SH.MITEM, 1], [SH.STOCK, 1]].forEach(([n, c]) => {
     const d = rows(n);
     if (d.length) paintRows(sheet(n), 2, d, c, HEAD[n].length, m);
   });
@@ -241,8 +247,86 @@ const API = {
     repaintAll();
     refreshViews(rename);
     return {};
+  },
+
+  /* ---- 點貨頁 ---- */
+  stockInit(req) {
+    const branches = branchTable().map(b => b.name);
+    return { branches, lists: readStockLists(), records: req.branch ? stockRecords(req.branch) : null };
+  },
+
+  stockSaveItems(req) {
+    const L = req.lists || {};
+    if (!Array.isArray(L.order) || !Array.isArray(L.count)) throw new Error('品項資料不完整');
+    writeStockLists(L);
+    return {};
+  },
+
+  // 存一天的叫貨或盤點：同一天＋同分店＋同類型，整批換成最新的（items 空的＝刪掉那天）
+  stockSave(req) {
+    const type = STYPE[req.type];
+    if (!type || !req.branch || !/^\d{4}-\d{2}-\d{2}$/.test(String(req.date || ''))) throw new Error('點貨資料不完整');
+    ensureBranch(req.branch);
+    const s = sheet(SH.STOCK), data = rows(SH.STOCK);
+    const hit = [];
+    data.forEach((r, i) => { if (str(r[0]) === req.date && str(r[1]) === req.branch && str(r[2]) === type) hit.push(i + 2); });
+    for (let k = hit.length - 1; k >= 0;) {      // 連續的列一次刪，從下面往上刪
+      let end = k; while (k > 0 && hit[k - 1] === hit[k] - 1) k--;
+      s.deleteRows(hit[k], hit[end] - hit[k] + 1); k--;
+    }
+    const now = fmt(new Date(), 'yyyy-MM-dd HH:mm:ss');
+    const add = (Array.isArray(req.items) ? req.items : []).filter(x => x && x.n && Number(x.q) > 0)
+      .map(x => [req.date, req.branch, type, String(x.c || ''), String(x.n), Number(x.q), String(x.u || ''), Number(x.s) || 0, now]);
+    if (add.length) {
+      const at = s.getLastRow() + 1;
+      ensureRows(s, at + add.length);
+      s.getRange(at, 1, add.length, 1).setNumberFormat('@');
+      s.getRange(at, 1, add.length, add[0].length).setValues(add);
+      paintRows(s, at, add, 1, add[0].length);
+    }
+    return { saved: add.length };
   }
 };
+
+/* ========== 點貨（資料_點貨品項：叫貨、盤點兩份清單，各分店共用） ========== */
+function readStockLists() {
+  const out = { order: null, count: null };
+  rows(SH.SITEM).map((x, i) => [x, i]).sort((a, b) => (Number(a[0][7]) || 0) - (Number(b[0][7]) || 0) || a[1] - b[1]).forEach(([x]) => {
+    const k = str(x[0]) === '盤點' ? 'count' : str(x[0]) === '叫貨' ? 'order' : null;
+    if (!k) return;
+    const L = out[k] || (out[k] = CATS.map(([id, name]) => ({ id, name, items: [] })));
+    const c = L.find(c => c.id === str(x[1])); if (!c) return;
+    if (str(x[2])) c.name = str(x[2]);
+    const n = str(x[3]).trim(); if (!n) return;
+    c.items.push({ n, per: Number(x[4]) > 0 ? Number(x[4]) : 10, five: str(x[5]) === '是', w: str(x[6]).trim() || '份' });
+  });
+  return out.order && out.count ? out : null;
+}
+function writeStockLists(L) {
+  const s = sheet(SH.SITEM), W = HEAD[SH.SITEM].length, data = [];
+  let k = 0;
+  [['order', '叫貨'], ['count', '盤點']].forEach(([key, label]) => (L[key] || []).forEach(cat => {
+    const items = cat.items || [];
+    if (!items.length) data.push([label, cat.id, cat.name, '', '', '', '', ++k]);
+    items.forEach(it => data.push([label, cat.id, cat.name, String(it.n), Number(it.per) > 0 ? Number(it.per) : 10, it.five ? '是' : '', it.w || '份', ++k]));
+  }));
+  if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, W).clearContent();
+  if (!data.length) return;
+  ensureRows(s, data.length + 1);
+  s.getRange(2, 1, data.length, W).setValues(data);
+}
+// 某分店最近的叫貨／盤點：{ order: {日期: {品項: {q, u}}}, count: {...} }
+function stockRecords(branch) {
+  const cut = fmt(new Date(Date.now() - STOCK_KEEP_DAYS * 86400000), 'yyyy-MM-dd');
+  const out = { order: {}, count: {} };
+  rows(SH.STOCK).forEach(r => {
+    const d = str(r[0]); if (str(r[1]) !== branch || d < cut) return;
+    const k = str(r[2]) === '盤點' ? 'count' : str(r[2]) === '叫貨' ? 'order' : null; if (!k) return;
+    const q = Number(r[5]) || 0; if (q <= 0) return;
+    (out[k][d] || (out[k][d] = {}))[str(r[4])] = { q, u: str(r[6]) === '包' ? '包' : '份' };
+  });
+  return out;
+}
 
 /* ========== 菜單（資料_菜單：一列一品項；「菜單」分頁用下拉看各店） ========== */
 function readMenus() { return parseMenuSheet(sheet(SH.MENU)); }
@@ -486,7 +570,8 @@ function rebuildMonthly() {
 const Q = n => "'" + n + "'!";
 // 每個顯示分頁：標題、欄寬、可否選「全部分店」、公式（A4）
 function viewSpec() {
-  const O = Q(SH.ORDER), D = Q(SH.DAILY), I = Q(SH.DITEM), M = Q(SH.MONTHLY), MI = Q(SH.MITEM), MN = Q(SH.MENU);
+  const O = Q(SH.ORDER), D = Q(SH.DAILY), I = Q(SH.DITEM), M = Q(SH.MONTHLY), MI = Q(SH.MITEM), MN = Q(SH.MENU), S = Q(SH.STOCK);
+  const stock = (type, empty) => `=IFERROR(CHOOSECOLS(SORT(FILTER({${S}A2:A,${S}D2:H,ROW(${S}A2:A)},${S}B2:B=$B$1,${S}C2:C="${type}"),1,FALSE,7,TRUE),1,2,3,4,5,6),"${empty}")`;
   const one = '$B$1', isAll = '$B$1="' + ALL + '"';
   return [
     { name: VIEW.ORDER, all: false, head: ['日期', '時間', '號碼', '品項', '總計', '另計'], widths: [95, 75, 50, 320, 70, 140], num: { E: '#,##0' },
@@ -500,7 +585,11 @@ function viewSpec() {
     { name: VIEW.MITEM, all: true, head: ['月份', '分類', '品項', '份數'], widths: [80, 110, 140, 70], num: {},
       f: `=IFERROR(IF(${isAll},QUERY(${MI}A2:E,"select A,C,D,sum(E) where A <> '' group by A,C,D order by A desc, sum(E) desc label sum(E) ''",0),CHOOSECOLS(SORT(FILTER({${MI}A2:A,${MI}C2:E,ROW(${MI}A2:A)},${MI}B2:B=${one}),1,FALSE,5,TRUE),1,2,3,4)),"（還沒有資料）")` },
     { name: VIEW.MENU, all: false, head: ['分類', '品名', '價格'], widths: [130, 150, 60], num: {}, note: '菜單請在手機 App「編輯」裡改，這頁只能看',
-      f: `=IFERROR(FILTER(${MN}C2:E,${MN}A2:A=${one},${MN}D2:D<>""),"（這間店還沒有菜單）")` }
+      f: `=IFERROR(FILTER(${MN}C2:E,${MN}A2:A=${one},${MN}D2:D<>""),"（這間店還沒有菜單）")` },
+    { name: VIEW.SORDER, all: false, head: ['日期', '分類', '品項', '數量', '單位', '換算份數'], widths: [95, 110, 140, 60, 50, 80], num: {},
+      note: '在點貨頁按「完成」或改數量後會自動上傳', f: stock('叫貨', '（這間店還沒有叫貨紀錄）') },
+    { name: VIEW.SCOUNT, all: false, head: ['日期', '分類', '品項', '數量', '單位', '換算份數'], widths: [95, 110, 140, 60, 50, 80], num: {},
+      note: '在點貨頁填數量後會自動上傳', f: stock('盤點', '（這間店還沒有盤點紀錄）') }
   ];
 }
 function chartFormulas() {
@@ -623,10 +712,11 @@ function formatSheets() {
   fmtCols(SH.DITEM, { A: '@' });
   fmtCols(SH.MONTHLY, { A: '@' });
   fmtCols(SH.MITEM, { A: '@' });
+  fmtCols(SH.STOCK, { A: '@', I: '@' });
   [110, 80, 70, 100, 150, 80, 100, 80].forEach((w, i) => sheet(SH.BRANCH).setColumnWidth(i + 1, w));
   branchOptions();
-  const data = [SH.MENU, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM];
-  [SH.BRANCH, VIEW.ORDER, VIEW.DAILY, VIEW.DITEM, VIEW.MONTHLY, VIEW.MITEM, VIEW.MENU, VIEW.CHART, SH.ERROR].concat(data)
+  const data = [SH.MENU, SH.ORDER, SH.DAILY, SH.DITEM, SH.MONTHLY, SH.MITEM, SH.SITEM, SH.STOCK];
+  [SH.BRANCH, VIEW.ORDER, VIEW.DAILY, VIEW.DITEM, VIEW.MONTHLY, VIEW.MITEM, VIEW.MENU, VIEW.CHART, VIEW.SORDER, VIEW.SCOUNT, SH.ERROR].concat(data)
     .forEach((n, i) => { ss().setActiveSheet(sheet(n)); ss().moveActiveSheet(i + 1); });
   ss().setActiveSheet(sheet(SH.BRANCH));
   data.forEach(n => sheet(n).hideSheet());
