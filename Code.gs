@@ -27,7 +27,7 @@ const ALL = '全部分店';
 const HEAD = {
   [SH.BRANCH]: ['分店', '打烊時間', '目前場次', '本場最後一號', '上次結算', '底色', 'Telegram通知', '報表內容'],
   [SH.MENU]: ['分店', '分類ID', '分類', '品名', '價格', '排序'],
-  [SH.ORDER]: ['訂單ID', '分店', '場次', '日期', '時間', '號碼', '品項', '總計', '另計', '上傳時間', '資料'],
+  [SH.ORDER]: ['訂單ID', '分店', '場次', '日期', '時間', '號碼', '品項', '總計', '另計', '上傳時間', '資料', '來源'],
   [SH.DAILY]: ['營業日', '星期', '分店', '單數', '營業額'],
   [SH.DITEM]: ['營業日', '星期', '分店', '分類', '品項', '份數'],
   [SH.MONTHLY]: ['月份', '分店', '營業天數', '單數', '營業額'],
@@ -38,7 +38,8 @@ const HEAD = {
 };
 const STOCK_KEEP_DAYS = 120;   // 點貨頁「紀錄」帶回手機的天數（試算表本身不刪）
 const STYPE = { order: '叫貨', count: '盤點' };
-const O_UP = 9, O_JSON = 10;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）
+const O_UP = 9, O_JSON = 10;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）；第 12 欄是來源
+const DELIV = '外送單';        // 外送單：只記品項，不抽號、不算單數和營業額
 const CATS = [['duck', '鴨類・內臟'], ['tofu', '豆製品・火鍋料'], ['veg', '蔬菜']];
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 // 分店底色（淺色，依序分配，超過 10 間會循環；可在「分店設定」的底色欄改色碼）
@@ -174,9 +175,10 @@ const API = {
           (late[o.branch] = late[o.branch] || {})[sess] = ((late[o.branch] || {})[sess] || 0) + 1;
         } else b.lastNo = Math.max(b.lastNo, no);
         const items = (o.items || []).map(([nm, q]) => nm + '×' + q).join('、');
-        add.push([String(o.uid), o.branch, sess, o.date || fmt(now, 'yyyy-MM-dd'), o.time || '', no, items,
-          Number(o.total) || 0,
-          (o.extra || []).join('、'), fmt(now, 'yyyy-MM-dd HH:mm:ss'), JSON.stringify(o)]);
+        const dv = o.src === DELIV;
+        add.push([String(o.uid), o.branch, sess, o.date || fmt(now, 'yyyy-MM-dd'), o.time || '', dv ? '' : no, items,
+          dv ? 0 : Number(o.total) || 0,
+          (o.extra || []).join('、'), fmt(now, 'yyyy-MM-dd HH:mm:ss'), JSON.stringify(o), String(o.src || '')]);
       });
       if (add.length) {
         const at = s.getLastRow() + 1;
@@ -189,8 +191,8 @@ const API = {
         try {
           const a = aggregate(br, Number(se));
           if (a) {
-            writeDaily(a.bizDate, br, a.os.length, a.revenue, a.qty);
-            if (findBranch(br).notify) sendTelegram(`【1988東山鴨頭 ${br}】${a.bizDate} 補登 ${late[br][se]} 筆結算後才上傳的訂單，統計已更新：單數 ${a.os.length}、營業額 $${a.revenue.toLocaleString()}`);
+            writeDaily(a.bizDate, br, a.count, a.revenue, a.qty);
+            if (findBranch(br).notify) sendTelegram(`【1988東山鴨頭 ${br}】${a.bizDate} 補登 ${late[br][se]} 筆結算後才上傳的訂單，統計已更新：單數 ${a.count}、營業額 $${a.revenue.toLocaleString()}`);
           }
         } catch (err) { logError('補登統計', err); }
       }));
@@ -410,16 +412,16 @@ function settle(name, due) {
   // 2. 彙總這一場
   const a = aggregate(name, snap.session);
   if (!a) return;                                  // 沒有訂單：不推送、不寫統計
-  const { os, bizDate, qty, extra, revenue } = a;
+  const { count, srcs, bizDate, qty, extra, revenue } = a;
 
-  // 3. 寫入每日統計（同一天同分店已存在就覆蓋）
-  writeDaily(bizDate, name, os.length, revenue, qty);
+  // 3. 寫入每日統計（同一天同分店已存在就覆蓋；外送單不算單數）
+  writeDaily(bizDate, name, count, revenue, qty);
 
   // 4. 明日叫貨建議
   const sug = suggest(name, bizDate);
 
   // 5. 推送 Telegram（分店設定可關通知；報表內容：基本＝單數營業額，詳細＝加品項和叫貨建議）
-  if (snap.notify) sendTelegram(reportText(name, bizDate, os.length, revenue, extra, qty, sug, null, snap.detail));
+  if (snap.notify) sendTelegram(reportText(name, bizDate, count, revenue, extra, qty, sug, null, snap.detail, srcs));
 }
 
 function aggregate(name, session) {
@@ -427,14 +429,15 @@ function aggregate(name, session) {
     .map(r => { try { return JSON.parse(r[O_JSON]); } catch (e) { return null; } }).filter(Boolean);
   if (!os.length) return null;
   const bizDate = os.map(o => o.date).filter(Boolean).sort()[0] || fmt(new Date(), 'yyyy-MM-dd');
-  const qty = {}, extra = new Set();
-  let revenue = 0;
+  const qty = {}, extra = new Set(), srcs = {};
+  let revenue = 0, count = 0;
   os.forEach(o => {
-    revenue += Number(o.total) || 0;
+    if (o.src) srcs[o.src] = (srcs[o.src] || 0) + 1;
+    if (o.src !== DELIV) { count++; revenue += Number(o.total) || 0; }
     (o.items || []).forEach(([n, q]) => { qty[n] = (qty[n] || 0) + (Number(q) || 0); });
     (o.extra || []).forEach(n => extra.add(n));
   });
-  return { os, bizDate, qty, extra, revenue };
+  return { os, count, srcs, bizDate, qty, extra, revenue };
 }
 
 // 品項依菜單順序排列，回傳 [[分類, 品項], ...]；菜單裡沒有的品項放「其他」
@@ -489,10 +492,12 @@ function suggest(branch, bizDate) {
 }
 
 /* ========== Telegram 結算報表（文字） ========== */
-function reportText(name, bizDate, count, revenue, extra, qty, sug, menu, detail) {
+function reportText(name, bizDate, count, revenue, extra, qty, sug, menu, detail, srcs) {
   const wd = WD[new Date(bizDate + 'T12:00:00+08:00').getDay()];
   const sm = {}; sug.items.forEach(([n, v]) => { sm[n] = v; });
   const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${count}　營業額：$${revenue.toLocaleString()}`];
+  const sl = ['外送單', '電話單', 'Line訂單'].filter(k => srcs && srcs[k]).map(k => `${k.replace('單', '').replace('訂', '')} ${srcs[k]} 單`);
+  if (sl.length) L.push(`訂單來源：${sl.join('、')}（外送不算單數和營業額）`);
   if (extra && extra.size) L.push(`另計品項（不含在營業額）：${[...extra].join('、')}`);
   if (detail === false) return L.join('\n');
   L.push('', `品項：今日份數｜明日（${sug.weekday}）叫貨建議`, `（${sug.note}）`);
@@ -574,8 +579,8 @@ function viewSpec() {
   const stock = (type, empty) => `=IFERROR(CHOOSECOLS(SORT(FILTER({${S}A2:A,${S}D2:H,ROW(${S}A2:A)},${S}B2:B=$B$1,${S}C2:C="${type}"),1,FALSE,7,TRUE),1,2,3,4,5,6),"${empty}")`;
   const one = '$B$1', isAll = '$B$1="' + ALL + '"';
   return [
-    { name: VIEW.ORDER, all: false, head: ['日期', '時間', '號碼', '品項', '總計', '另計'], widths: [95, 75, 50, 320, 70, 140], num: { E: '#,##0' },
-      f: `=IFERROR(CHOOSECOLS(SORT(FILTER({${O}D2:I,ROW(${O}D2:D)},${O}B2:B=${one}),1,FALSE,7,FALSE),1,2,3,4,5,6),"（這間店還沒有訂單）")` },
+    { name: VIEW.ORDER, all: false, head: ['日期', '時間', '號碼', '來源', '品項', '總計', '另計'], widths: [95, 75, 50, 70, 320, 70, 140], num: { F: '#,##0' },
+      f: `=IFERROR(CHOOSECOLS(SORT(FILTER({${O}D2:I,${O}L2:L,ROW(${O}D2:D)},${O}B2:B=${one}),1,FALSE,8,FALSE),1,2,3,7,4,5,6),"（這間店還沒有訂單）")` },
     { name: VIEW.DAILY, all: true, head: ['營業日', '星期', '單數', '營業額'], widths: [95, 45, 60, 90], num: { D: '#,##0' },
       f: `=IFERROR(IF(${isAll},QUERY(${D}A2:E,"select A,B,sum(D),sum(E) where A <> '' group by A,B order by A desc label sum(D) '',sum(E) ''",0),SORT(FILTER({${D}A2:B,${D}D2:E},${D}C2:C=${one}),1,FALSE)),"（還沒有資料）")` },
     { name: VIEW.DITEM, all: true, head: ['營業日', '星期', '分類', '品項', '份數'], widths: [95, 45, 110, 140, 60], num: {},
@@ -687,6 +692,7 @@ function migrate() {
     head.map((h, i) => names.includes(h) ? i + 1 : 0).filter(Boolean).reverse().forEach(c => s.deleteColumns(c, 1));
   };
   dropCols(SH.ORDER, ['辣度', '胡椒', '辣包', '其他需求', '金額調整', '找零', '收款']);
+  sheet(SH.ORDER).getRange(1, 1, 1, HEAD[SH.ORDER].length).setValues([HEAD[SH.ORDER]]).setFontWeight('bold');
   dropCols(SH.DAILY, ['金額調整']);
   dropCols(SH.MONTHLY, ['金額調整']);
   const d = sheet(SH.DAILY), nc = d.getLastColumn(), W = HEAD[SH.DAILY].length;
