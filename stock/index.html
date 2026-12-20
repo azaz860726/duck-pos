@@ -230,8 +230,8 @@ const cats=()=>LISTS[mode];
 const allItems=()=>cats().flatMap(c=>c.items);
 const itemOf=n=>allItems().find(x=>x.n===n);
 const ulabel=(u,x)=>u==='包'?'包':(x?x.w:'份');
-// 叫貨用「包」可以叫半包（±0.5）；可叫 5 份的品項用「份」時 ±5
-const stepOf=(x,u)=>mode!=='order'?1:u==='包'?0.5:x&&(x.five||x.per===5)?5:1;
+// 用「包」可以填半包（±0.5）；叫貨時可叫 5 份的品項用「份」時 ±5
+const stepOf=(x,u)=>u==='包'?0.5:mode==='order'&&x&&(x.five||x.per===5)?5:1;
 
 /* ---- 分店與雲端 ---- */
 const AKEY='duckpos-api',BKEY='duckstock2-branch',BLKEY='duckstock2-branches';
@@ -277,7 +277,7 @@ function renderList(){
     return `<div class="row${q?' has':''}"><span class="nmw"><span class="nm">${mode==='order'&&x.five?'<span class="star">*</span>':''}${esc(n)}</span>
     ${tab==='veg'?'':`<span class="spec">1包=${x.per}${esc(x.w)}</span>`}</span>
     <div class="step"><button data-dec="${esc(n)}" aria-label="${esc(n)} 減少">−</button>
-    <input type="number" inputmode="${mode==='order'&&u==='包'?'decimal':'numeric'}" min="0" step="${mode==='order'&&u==='包'?'0.5':'1'}" data-q="${esc(n)}" value="${q||''}" placeholder="0" aria-label="${esc(n)} 數量">
+    <input type="number" inputmode="${u==='包'?'decimal':'numeric'}" min="0" step="${u==='包'?'0.5':'1'}" data-q="${esc(n)}" value="${q||''}" placeholder="0" aria-label="${esc(n)} 數量">
     <button data-inc="${esc(n)}" aria-label="${esc(n)} 增加">+</button></div>
     <button class="unit${u==='包'?'':' alt'}" data-unit="${esc(n)}" aria-label="${esc(n)} 單位：${esc(ulabel(u,x))}，按一下切換">${esc(ulabel(u,x))}</button></div>`;}).join('');
 }
@@ -308,7 +308,7 @@ function setEntry(n,q,u){
   const d=db(),r=d[date]||(d[date]={}),prev=r[n]||{};
   u=u||prev.u||'包';
   q=Number(q)||0;
-  q=Math.max(0,mode==='order'&&u==='包'?Math.round(q*2)/2:Math.floor(q));
+  q=Math.max(0,u==='包'?Math.round(q*2)/2:Math.floor(q));
   if(q||u!=='包')r[n]={q,u};else delete r[n];
   if(!Object.keys(r).length)delete d[date];
   saveData();queue();renderBar();
