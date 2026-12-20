@@ -230,7 +230,8 @@ const cats=()=>LISTS[mode];
 const allItems=()=>cats().flatMap(c=>c.items);
 const itemOf=n=>allItems().find(x=>x.n===n);
 const ulabel=(u,x)=>u==='包'?'包':(x?x.w:'份');
-const stepOf=(x,u)=>u!=='包'&&mode==='order'&&x&&(x.five||x.per===5)?5:1;
+// 叫貨用「包」可以叫半包（±0.5）；可叫 5 份的品項用「份」時 ±5
+const stepOf=(x,u)=>mode!=='order'?1:u==='包'?0.5:x&&(x.five||x.per===5)?5:1;
 
 /* ---- 分店與雲端 ---- */
 const AKEY='duckpos-api',BKEY='duckstock2-branch',BLKEY='duckstock2-branches';
@@ -276,7 +277,7 @@ function renderList(){
     return `<div class="row${q?' has':''}"><span class="nmw"><span class="nm">${mode==='order'&&x.five?'<span class="star">*</span>':''}${esc(n)}</span>
     ${tab==='veg'?'':`<span class="spec">1包=${x.per}${esc(x.w)}</span>`}</span>
     <div class="step"><button data-dec="${esc(n)}" aria-label="${esc(n)} 減少">−</button>
-    <input type="number" inputmode="numeric" min="0" step="1" data-q="${esc(n)}" value="${q||''}" placeholder="0" aria-label="${esc(n)} 數量">
+    <input type="number" inputmode="${mode==='order'&&u==='包'?'decimal':'numeric'}" min="0" step="${mode==='order'&&u==='包'?'0.5':'1'}" data-q="${esc(n)}" value="${q||''}" placeholder="0" aria-label="${esc(n)} 數量">
     <button data-inc="${esc(n)}" aria-label="${esc(n)} 增加">+</button></div>
     <button class="unit${u==='包'?'':' alt'}" data-unit="${esc(n)}" aria-label="${esc(n)} 單位：${esc(ulabel(u,x))}，按一下切換">${esc(ulabel(u,x))}</button></div>`;}).join('');
 }
@@ -304,16 +305,17 @@ function renderAll(){renderBranch();renderTabs();renderList();renderBar();}
 
 /* ---- 改數量／單位 ---- */
 function setEntry(n,q,u){
-  q=Math.max(0,Math.floor(Number(q)||0));
   const d=db(),r=d[date]||(d[date]={}),prev=r[n]||{};
   u=u||prev.u||'包';
+  q=Number(q)||0;
+  q=Math.max(0,mode==='order'&&u==='包'?Math.round(q*2)/2:Math.floor(q));
   if(q||u!=='包')r[n]={q,u};else delete r[n];
   if(!Object.keys(r).length)delete d[date];
   saveData();queue();renderBar();
 }
 function bump(n,dir){
   const x=itemOf(n),u=uOf(n),s=stepOf(x,u),q=qOf(n);
-  const nq=s===1?q+dir:(dir>0?Math.floor(q/s)*s+s:Math.ceil(q/s)*s-s);
+  const nq=dir>0?Math.floor(q/s+1e-9)*s+s:Math.ceil(q/s-1e-9)*s-s;
   setEntry(n,nq);renderList();
 }
 
@@ -394,7 +396,7 @@ document.addEventListener('click',e=>{
 $('list').addEventListener('input',e=>{const i=e.target;if(i.dataset.q){setEntry(i.dataset.q,i.value);i.closest('.row').classList.toggle('has',Number(i.value)>0);}});
 // 可叫 5 份的品項用「份」叫時，打完數字自動補到 5 的倍數
 $('list').addEventListener('change',e=>{const i=e.target,n=i.dataset.q;if(!n)return;
-  const s=stepOf(itemOf(n),uOf(n)),q=qOf(n);if(s>1&&q%s){setEntry(n,Math.ceil(q/s)*s);i.value=qOf(n);}});
+  const s=stepOf(itemOf(n),uOf(n)),q=qOf(n);if(s>1&&q%s)setEntry(n,Math.ceil(q/s)*s);i.value=qOf(n)||'';});
 $('list').addEventListener('focusin',e=>{if(e.target.dataset.q)e.target.select();});
 $('date').addEventListener('change',e=>{date=e.target.value||today();e.target.value=date;renderList();renderBar();});
 $('branch').addEventListener('change',e=>{branch=e.target.value;try{localStorage.setItem(BKEY,branch);}catch(x){}renderAll();pull();});
