@@ -110,6 +110,7 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
 .order .oh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .order .oh b{font-size:22px;color:var(--chili)}
 .order p{margin:4px 0 0;font-size:15px;color:var(--mute)}
+.order .editbtn{margin-top:8px;min-height:40px;padding:0 16px;border-radius:10px;font-weight:700}
 .empty{color:var(--mute);text-align:center;padding:40px 0}
 .confirm{display:none;margin-top:10px;padding:12px;border-radius:12px;background:var(--on)}
 .confirm.show{display:block}
@@ -178,10 +179,12 @@ h3{font-size:16px;margin:18px 0 8px;color:var(--soy)}
   <div class="total"><span>總計</span><strong id="cartTot">$0</strong></div>
   <div class="adjline" id="adjLine" hidden><span>金額調整</span><span id="adjVal"></span></div>
   <p class="note" id="vegNote" hidden></p>
+  <div id="editBox" hidden><p class="note" id="editNote" style="font-weight:700;color:var(--chili)"></p></div>
   <div class="act"><button class="ghost" data-close="cartSheet">繼續點</button><button class="go" id="checkout">送出並取號</button></div>
   <div class="adj"><button class="up" data-adj="5">+5</button><button class="up" data-adj="10">+10</button><button class="up" data-adj="15">+15</button><button class="up" data-adj="20">+20</button></div>
   <div class="adj"><button data-adj="-5">−5</button><button data-adj="-10">−10</button><button data-adj="-15">−15</button><button data-adj="-20">−20</button></div>
   <button class="adjclr" id="adjClear">刪除金額調整</button>
+  <div id="editBox2"><button class="adjclr" id="cancelEdit" hidden>取消修改</button><button class="adjclr" id="voidBtn" hidden style="color:var(--chili)">作廢這張單</button></div>
 </div></div>
 
 <div class="sheet" id="paySheet"><div class="panel">
@@ -246,7 +249,7 @@ const PEPPERS=['胡椒多','胡椒少','不胡椒'],PACK='辣包另外';
 const REQS=['不竹籤','不裝袋','分開裝'];
 const SRCS=['外送單','電話單','Line訂單'],DELIV='外送單';   // 訂單來源：不選＝現場；外送單照品項計價，但不抽號、不跳收款（店裡不收錢）
 const isDeliv=o=>o.src===DELIV;
-const noLabel=o=>isDeliv(o)?'外送':'#'+o.no;
+const noLabel=o=>isDeliv(o)?'外送':o.no?'#'+o.no:'#—';
 const clone=o=>JSON.parse(JSON.stringify(o));
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -306,6 +309,7 @@ const saveOutbox=()=>ls.set(OKEY,outbox),saveDirty=()=>ls.set(DKEY,dirty);
 let flushing=false,lastSync=0,syncErr='';
 
 let pepper=null,pack=false,reqs=[],src=null;
+let editing=null,voidArm=false;   // editing＝正在修改的那張單（今日訂單 → 修改）
 const seasonOf=o=>[o.pepper,o.pack?PACK:null].concat(o.reqs||[]).filter(Boolean);
 
 /* store＝本場次（今日）的號碼與本機開的單。有雲端時場次由雲端決定，打烊結算後換新場次、號碼從 1 開始 */
@@ -346,7 +350,7 @@ function renderGrid(){
 }
 function renderBar(){
   const n=count();
-  $('cnt').textContent=n?`已點 ${n} 份`:'尚未點餐';
+  $('cnt').textContent=(editing?`修改 ${noLabel(editing)} 中・`:'')+(n?`已點 ${n} 份`:'尚未點餐');
   $('tot').textContent=money(total());
   $('openCart').disabled=!n;
   $('nextNo').textContent=store.next;
@@ -371,7 +375,11 @@ function renderCart(){
   $('reqs').innerHTML=REQS.map(s=>`<button data-req="${s}" aria-pressed="${reqs.includes(s)}">${s}</button>`).join('');
   $('srcs').innerHTML=SRCS.map(s=>`<button data-src="${s}" aria-pressed="${s===src}">${s}</button>`).join('');
   $('cartTot').textContent=money(total());
-  $('checkout').textContent=src===DELIV?'送出外送單（不取號）':'送出並取號';
+  $('checkout').textContent=editing?'儲存修改':src===DELIV?'送出外送單（不取號）':'送出並取號';
+  $('editBox').hidden=!editing;$('cancelEdit').hidden=!editing;$('voidBtn').hidden=!editing;
+  if(editing){const df=(src===DELIV||isDeliv(editing))?0:total()-editing.total;
+    $('editNote').textContent=`修改 ${noLabel(editing)}（原本 ${money(editing.total)}）`+(df>0?`，要補收 ${money(df)}`:df<0?`，要退 ${money(-df)}`:'');
+    $('voidBtn').textContent=voidArm?'再按一次確定作廢':'作廢這張單';}
   $('cartCnt').innerHTML=order.length?`<span>共點了 ${order.length} 種品項</span><span>合計 ${count()} 份</span>`:'';
   $('adjClear').disabled=!adj;
   $('adjLine').hidden=!adj;$('adjVal').textContent=(adj>0?'+':'−')+money(Math.abs(adj));
@@ -404,6 +412,7 @@ function ticketHTML(o){
 function checkout(){
   if(!order.length)return;
   if(!spice){$('warn').textContent='請先選辣度';return;}
+  if(editing){close('cartSheet');saveEdit(false);return;}
   if(src===DELIV){close('cartSheet');finishOrder(null);return;}
   $('payDue').textContent=money(total());$('paid').value='';$('payWarn').textContent='';
   $('changeBox').hidden=true;$('paySubmit').hidden=false;$('payDone').hidden=true;$('paid').disabled=false;
@@ -437,7 +446,39 @@ function finishOrder(pay){
   close('paySheet');open('ticketSheet');
   flush();
 }
-function resetOrder(){cart={};order=[];spice=null;pepper=null;pack=false;reqs=[];src=null;adj=0;payInfo=null;$('warn').textContent='';renderAll();}
+/* ---- 改單／作廢（今日訂單 → 修改） ---- */
+function startEdit(uid){
+  const o=histOrders.find(x=>x.uid===uid);if(!o||o.void)return;
+  editing=clone(o);voidArm=false;cart={};order=[];
+  (o.items||[]).forEach(([n,q])=>{if(!cart[n])order.push(n);cart[n]=(cart[n]||0)+(Number(q)||0);});
+  spice=o.spice||null;pepper=o.pepper||null;pack=!!o.pack;reqs=(o.reqs||[]).slice();src=o.src||null;adj=Number(o.adj)||0;
+  $('warn').textContent='';close('histSheet');renderAll();renderCart();open('cartSheet');
+}
+function queueOrder(o){   // 同一張單只留最新一筆在待上傳
+  outbox=outbox.filter(x=>x.uid!==o.uid);
+  if(cloud()){outbox.push(o);}
+  saveOutbox();renderSync();
+}
+function saveEdit(isVoid){
+  ensureDay();
+  const old=editing,dv=src===DELIV;
+  const o=Object.assign({},old,isVoid?{}:{spice,items:order.map(n=>[n,cart[n]]),total:total(),extra:order.filter(n=>P(n)==null),
+    adj,pepper,pack,reqs:reqs.slice(),src});
+  if(!isVoid&&dv&&!isDeliv(old))o.src=DELIV;
+  o.rev=Date.now();o.edited=1;if(isVoid)o.void=1;delete o.synced;
+  o.branch=o.branch||BR.cur;
+  const i=store.orders.findIndex(x=>x.uid===o.uid);
+  if(i>=0)store.orders[i]=o;else store.orders.unshift(o);
+  save();queueOrder(o);
+  const df=(isVoid||dv||isDeliv(old))?0:o.total-old.total;
+  editing=null;voidArm=false;
+  $('ticket').innerHTML=isVoid?`<div class="lab">已作廢</div><div class="num" style="font-size:44px">${esc(noLabel(o))}</div><p class="note">這張單不再算單數和營業額${old.total&&!isDeliv(old)?`，要退 ${money(old.total)}`:''}</p>`
+    :ticketHTML(o)+`<p class="note" style="font-weight:700;color:var(--chili)">已修改${df>0?`・要補收 ${money(df)}`:df<0?`・要退 ${money(-df)}`:''}</p>`;
+  open('ticketSheet');
+  flush();
+}
+function cancelEdit(){editing=null;voidArm=false;close('cartSheet');resetOrder();}
+function resetOrder(){editing=null;voidArm=false;cart={};order=[];spice=null;pepper=null;pack=false;reqs=[];src=null;adj=0;payInfo=null;$('warn').textContent='';renderAll();}
 
 /* ---- 同步 ---- */
 async function pushCfg(){
@@ -461,9 +502,10 @@ async function flush(){
     await pushCfg();
     const sending=outbox.slice(0,50);
     const j=await api('sync',{branch:BR.cur,orders:sending});
-    const ok=new Set(j.accepted||[]);
-    outbox=outbox.filter(o=>!ok.has(o.uid));saveOutbox();
-    if(ok.size){store.orders.forEach(o=>{if(ok.has(o.uid))o.synced=1;});save();}
+    const ok=new Set(j.accepted||[]),rv=new Map(sending.map(o=>[o.uid,o.rev||0]));
+    const done=o=>ok.has(o.uid)&&(o.rev||0)===rv.get(o.uid);   // 上傳途中又改過的單，留著下次再傳
+    outbox=outbox.filter(o=>!done(o));saveOutbox();
+    if(ok.size){store.orders.forEach(o=>{if(done(o))o.synced=1;});save();}
     applySession(j.session,j.lastNo);
     lastSync=Date.now();syncErr='';
     if(outbox.length&&ok.size){flushing=false;return flush();}
@@ -499,17 +541,17 @@ function mergeOrders(cloudList){
   const m=new Map();
   (cloudList||[]).forEach(o=>m.set(o.uid,o));
   // 雲端已有的單以雲端為準（雲端補正過的金額等會同步回手機）
-  if(cloudList&&cloudList.length){let ch=0;store.orders=store.orders.map(o=>{const c=o.uid&&m.get(o.uid);if(!c)return o;
+  if(cloudList&&cloudList.length){let ch=0;store.orders=store.orders.map(o=>{const c=o.uid&&m.get(o.uid);if(!c||(o.rev||0)>(c.rev||0))return o;
     const n=Object.assign({},c,{synced:1});if(JSON.stringify(n)!==JSON.stringify(o))ch=1;return n;});if(ch)save();}
   store.orders.forEach(o=>m.set(o.uid||('L'+o.no+o.time),o));
   return [...m.values()].sort((a,b)=>((b.ts||0)-(a.ts||0))||(b.no-a.no));
 }
 function renderHist(){
   ensureDay();
-  const os=histOrders,pend=new Set(outbox.map(o=>o.uid)),dn=os.filter(isDeliv).length;
-  $('histSum').textContent=(BR.cur?`分店：${BR.cur}　`:'')+(os.length?`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，合計 ${money(os.reduce((s,o)=>s+o.total,0))}（不含另計品項）`:'');
-  $('histList').innerHTML=os.length?os.map(o=>`<div class="order"><div class="oh"><b>${noLabel(o)}</b><span>${o.src?esc(o.src)+'・':''}${esc(o.spice)}・${money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
-    <p>${o.items.map(([n,q])=>esc(n)+'×'+q).join('、')}</p>${seasonOf(o).length?`<p>${seasonOf(o).map(esc).join('、')}</p>`:''}</div>`).join(''):'<p class="empty">今天還沒有訂單</p>';
+  const all=histOrders,os=all.filter(o=>!o.void),pend=new Set(outbox.map(o=>o.uid)),dn=os.filter(isDeliv).length,vn=all.length-os.length;
+  $('histSum').textContent=(BR.cur?`分店：${BR.cur}　`:'')+(all.length?`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，合計 ${money(os.reduce((s,o)=>s+o.total,0))}（不含另計品項${vn?`、作廢 ${vn} 單`:''}）`:'');
+  $('histList').innerHTML=all.length?all.map(o=>`<div class="order"${o.void?' style="opacity:.5"':''}><div class="oh"><b>${noLabel(o)}</b><span>${o.void?'<b style="font-size:15px">已作廢</b>・':''}${o.edited&&!o.void?'已修改・':''}${o.src?esc(o.src)+'・':''}${esc(o.spice)}・${money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
+    <p>${o.items.map(([n,q])=>esc(n)+'×'+q).join('、')}</p>${seasonOf(o).length?`<p>${seasonOf(o).map(esc).join('、')}</p>`:''}${o.void?'':`<button class="ghost editbtn" data-edit="${esc(o.uid)}">修改</button>`}</div>`).join(''):'<p class="empty">今天還沒有訂單</p>';
   renderSync();
 }
 async function loadHist(){
@@ -633,6 +675,9 @@ document.addEventListener('click',e=>{
   else if(d.spice){spice=d.spice;$('warn').textContent='';renderCart();}
   else if(d.pepper){pepper=pepper===d.pepper?null:d.pepper;renderCart();}
   else if(d.pack){pack=!pack;renderCart();}
+  else if(d.edit)startEdit(d.edit);
+  else if(t.id==='voidBtn'){if(!voidArm){voidArm=true;renderCart();}else{close('cartSheet');saveEdit(true);}}
+  else if(t.id==='cancelEdit')cancelEdit();
   else if(d.src){src=src===d.src?null:d.src;renderCart();}
   else if(d.req){reqs=reqs.includes(d.req)?reqs.filter(x=>x!==d.req):reqs.concat(d.req);renderCart();}
   else if(d.bset!=null){bdraft.cur=+d.bset;renderBranch();}
@@ -662,7 +707,7 @@ $('payBack').onclick=()=>{payInfo=null;close('paySheet');renderCart();open('cart
 $('paid').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(!$('paySubmit').hidden)paySubmit();}});
 $('newOrder').onclick=()=>{close('ticketSheet');resetOrder();};
 function dayText(){
-  const os=histOrders.slice().reverse(),sum=os.reduce((a,o)=>a+o.total,0),dn=os.filter(isDeliv).length;
+  const os=histOrders.filter(o=>!o.void).reverse(),sum=os.reduce((a,o)=>a+o.total,0),dn=os.filter(isDeliv).length;
   const cnt={};os.forEach(o=>o.items.forEach(([n,q])=>cnt[n]=(cnt[n]||0)+q));
   const L=[`【1988東山鴨頭${BR.cur?' '+BR.cur:''} 今日紀錄】${today()}`,`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，營業額 ${money(sum)}（不含另計品項）`,''];
   os.forEach(o=>{
