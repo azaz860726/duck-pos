@@ -498,7 +498,9 @@ let histOrders=[];
 function mergeOrders(cloudList){
   const m=new Map();
   (cloudList||[]).forEach(o=>m.set(o.uid,o));
-  if(cloudList&&cloudList.length){let ch=0;store.orders.forEach(o=>{if(!o.synced&&m.has(o.uid)){o.synced=1;ch=1;}});if(ch)save();}
+  // 雲端已有的單以雲端為準（雲端補正過的金額等會同步回手機）
+  if(cloudList&&cloudList.length){let ch=0;store.orders=store.orders.map(o=>{const c=o.uid&&m.get(o.uid);if(!c)return o;
+    const n=Object.assign({},c,{synced:1});if(JSON.stringify(n)!==JSON.stringify(o))ch=1;return n;});if(ch)save();}
   store.orders.forEach(o=>m.set(o.uid||('L'+o.no+o.time),o));
   return [...m.values()].sort((a,b)=>((b.ts||0)-(a.ts||0))||(b.no-a.no));
 }
