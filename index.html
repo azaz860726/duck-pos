@@ -244,7 +244,7 @@ const DEFAULT=[
 const SPICES=['不辣','微辣','小辣','中辣','大辣'];
 const PEPPERS=['胡椒多','胡椒少','不胡椒'],PACK='辣包另外';
 const REQS=['不竹籤','不裝袋','分開裝'];
-const SRCS=['外送單','電話單','Line訂單'],DELIV='外送單';   // 訂單來源：不選＝現場；外送單只記品項，不抽號、不算錢
+const SRCS=['外送單','電話單','Line訂單'],DELIV='外送單';   // 訂單來源：不選＝現場；外送單照品項計價，但不抽號、不跳收款（店裡不收錢）
 const isDeliv=o=>o.src===DELIV;
 const noLabel=o=>isDeliv(o)?'外送':'#'+o.no;
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -370,7 +370,7 @@ function renderCart(){
   $('pepper').innerHTML=PEPPERS.map(s=>`<button data-pepper="${s}" aria-pressed="${s===pepper}">${s}</button>`).join('')+`<button data-pack="1" aria-pressed="${pack}">${PACK}</button>`;
   $('reqs').innerHTML=REQS.map(s=>`<button data-req="${s}" aria-pressed="${reqs.includes(s)}">${s}</button>`).join('');
   $('srcs').innerHTML=SRCS.map(s=>`<button data-src="${s}" aria-pressed="${s===src}">${s}</button>`).join('');
-  $('cartTot').textContent=src===DELIV?'不計價':money(total());
+  $('cartTot').textContent=money(total());
   $('checkout').textContent=src===DELIV?'送出外送單（不取號）':'送出並取號';
   $('cartCnt').innerHTML=order.length?`<span>共點了 ${order.length} 種品項</span><span>合計 ${count()} 份</span>`:'';
   $('adjClear').disabled=!adj;
@@ -391,8 +391,10 @@ function open(id){$(id).classList.add('open');}
 function close(id){$(id).classList.remove('open');}
 
 function ticketHTML(o){
-  if(isDeliv(o))return `<div class="lab">外送單（不抽號、不計價）</div><div class="num" style="font-size:44px">外送</div><div class="sp">${esc(o.spice)}</div>${seasonOf(o).length?`<div class="chips">${seasonOf(o).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}
-  <div class="lines">${o.items.map(([n,q])=>`<div><span>${esc(n)}</span><b>× ${q}</b></div>`).join('')}</div><p class="note">${o.branch?esc(o.branch)+'・':''}${esc(o.time)}</p>`;
+  if(isDeliv(o))return `<div class="lab">外送單（不抽號）</div><div class="num" style="font-size:44px">外送</div><div class="sp">${esc(o.spice)}</div>${seasonOf(o).length?`<div class="chips">${seasonOf(o).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}
+  <div class="lines">${o.items.map(([n,q])=>`<div><span>${esc(n)}</span><b>× ${q}</b></div>`).join('')}</div>
+  <div class="total"><span>總計</span><strong>${money(o.total)}</strong></div>
+  ${o.adj?`<p class="note">含金額調整 ${o.adj>0?'+':'−'}${money(Math.abs(o.adj))}</p>`:''}${o.extra&&o.extra.length?`<p class="note">另計：${o.extra.map(esc).join('、')}</p>`:''}<p class="note">${o.branch?esc(o.branch)+'・':''}${esc(o.time)}</p>`;
   return `<div class="lab">號碼牌${o.src?'・'+esc(o.src):''}</div><div class="num">${o.no}</div><div class="sp">${esc(o.spice)}</div>${seasonOf(o).length?`<div class="chips">${seasonOf(o).map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:''}
   <div class="lines">${o.items.map(([n,q])=>`<div><span>${esc(n)}</span><b>× ${q}</b></div>`).join('')}</div>
   <div class="total"><span>總計</span><strong>${money(o.total)}</strong></div>
@@ -425,11 +427,10 @@ function finishOrder(pay){
   ensureDay();
   const dv=src===DELIV;
   const o={uid:Date.now().toString(36)+Math.random().toString(36).slice(2,8),
-    no:dv?0:store.next,spice,items:order.map(n=>[n,cart[n]]),total:dv?0:total(),
+    no:dv?0:store.next,spice,items:order.map(n=>[n,cart[n]]),total:total(),
     time:new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'}),extra:order.filter(n=>P(n)==null),
-    adj:dv?0:adj,paid:pay?pay.paid:null,change:pay?pay.change:null,pepper,pack,reqs:reqs.slice(),src,branch:BR.cur,
+    adj,paid:pay?pay.paid:null,change:pay?pay.change:null,pepper,pack,reqs:reqs.slice(),src,branch:BR.cur,
     session:store.session,date:today(),ts:Date.now()};
-  if(dv)o.extra=[];
   store.orders.unshift(o);if(!dv)store.next++;save();payInfo=null;
   if(cloud()){outbox.push(o);saveOutbox();renderSync();}
   $('ticket').innerHTML=ticketHTML(o);
@@ -503,9 +504,9 @@ function mergeOrders(cloudList){
 }
 function renderHist(){
   ensureDay();
-  const os=histOrders,pend=new Set(outbox.map(o=>o.uid)),paidOs=os.filter(o=>!isDeliv(o)),dn=os.length-paidOs.length;
-  $('histSum').textContent=(BR.cur?`分店：${BR.cur}　`:'')+(os.length?`共 ${paidOs.length} 單，合計 ${money(paidOs.reduce((s,o)=>s+o.total,0))}（不含另計品項${dn?`、外送 ${dn} 單`:''}）`:'');
-  $('histList').innerHTML=os.length?os.map(o=>`<div class="order"><div class="oh"><b>${noLabel(o)}</b><span>${o.src?esc(o.src)+'・':''}${esc(o.spice)}・${isDeliv(o)?'不計價':money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
+  const os=histOrders,pend=new Set(outbox.map(o=>o.uid)),dn=os.filter(isDeliv).length;
+  $('histSum').textContent=(BR.cur?`分店：${BR.cur}　`:'')+(os.length?`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，合計 ${money(os.reduce((s,o)=>s+o.total,0))}（不含另計品項）`:'');
+  $('histList').innerHTML=os.length?os.map(o=>`<div class="order"><div class="oh"><b>${noLabel(o)}</b><span>${o.src?esc(o.src)+'・':''}${esc(o.spice)}・${money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
     <p>${o.items.map(([n,q])=>esc(n)+'×'+q).join('、')}</p>${seasonOf(o).length?`<p>${seasonOf(o).map(esc).join('、')}</p>`:''}</div>`).join(''):'<p class="empty">今天還沒有訂單</p>';
   renderSync();
 }
@@ -661,9 +662,9 @@ $('newOrder').onclick=()=>{close('ticketSheet');resetOrder();};
 function dayText(){
   const os=histOrders.slice().reverse(),sum=os.reduce((a,o)=>a+o.total,0),dn=os.filter(isDeliv).length;
   const cnt={};os.forEach(o=>o.items.forEach(([n,q])=>cnt[n]=(cnt[n]||0)+q));
-  const L=[`【1988東山鴨頭${BR.cur?' '+BR.cur:''} 今日紀錄】${today()}`,`共 ${os.length-dn} 單，營業額 ${money(sum)}（不含另計品項${dn?`、外送 ${dn} 單`:''}）`,''];
+  const L=[`【1988東山鴨頭${BR.cur?' '+BR.cur:''} 今日紀錄】${today()}`,`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，營業額 ${money(sum)}（不含另計品項）`,''];
   os.forEach(o=>{
-    L.push(`${noLabel(o)}　${o.time}　${o.src?o.src+'　':''}${o.spice}　${isDeliv(o)?'不計價':money(o.total)}`);
+    L.push(`${noLabel(o)}　${o.time}　${o.src?o.src+'　':''}${o.spice}　${money(o.total)}`);
     L.push('  '+o.items.map(([n,q])=>n+'×'+q).join('、'));
     if(seasonOf(o).length)L.push('  '+seasonOf(o).join('、'));
     const ex=[];

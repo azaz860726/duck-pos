@@ -39,7 +39,7 @@ const HEAD = {
 const STOCK_KEEP_DAYS = 120;   // 點貨頁「紀錄」帶回手機的天數（試算表本身不刪）
 const STYPE = { order: '叫貨', count: '盤點' };
 const O_UP = 9, O_JSON = 10;   // 訂單分頁：上傳時間、原始資料欄（從 0 起算）；第 12 欄是來源
-const DELIV = '外送單';        // 外送單：只記品項，不抽號、不算單數和營業額
+const DELIV = '外送單';        // 外送單：照品項計價、算進單數和營業額，但不抽號（號碼欄空白）
 const CATS = [['duck', '鴨類・內臟'], ['tofu', '豆製品・火鍋料'], ['veg', '蔬菜']];
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 // 分店底色（淺色，依序分配，超過 10 間會循環；可在「分店設定」的底色欄改色碼）
@@ -177,7 +177,7 @@ const API = {
         const items = (o.items || []).map(([nm, q]) => nm + '×' + q).join('、');
         const dv = o.src === DELIV;
         add.push([String(o.uid), o.branch, sess, o.date || fmt(now, 'yyyy-MM-dd'), o.time || '', dv ? '' : no, items,
-          dv ? 0 : Number(o.total) || 0,
+          Number(o.total) || 0,
           (o.extra || []).join('、'), fmt(now, 'yyyy-MM-dd HH:mm:ss'), JSON.stringify(o), String(o.src || '')]);
       });
       if (add.length) {
@@ -433,7 +433,7 @@ function aggregate(name, session) {
   let revenue = 0, count = 0;
   os.forEach(o => {
     if (o.src) srcs[o.src] = (srcs[o.src] || 0) + 1;
-    if (o.src !== DELIV) { count++; revenue += Number(o.total) || 0; }
+    count++; revenue += Number(o.total) || 0;
     (o.items || []).forEach(([n, q]) => { qty[n] = (qty[n] || 0) + (Number(q) || 0); });
     (o.extra || []).forEach(n => extra.add(n));
   });
@@ -495,9 +495,8 @@ function suggest(branch, bizDate) {
 function reportText(name, bizDate, count, revenue, extra, qty, sug, menu, detail, srcs) {
   const wd = WD[new Date(bizDate + 'T12:00:00+08:00').getDay()];
   const sm = {}; sug.items.forEach(([n, v]) => { sm[n] = v; });
-  const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${count}　營業額：$${revenue.toLocaleString()}`];
-  const sl = ['外送單', '電話單', 'Line訂單'].filter(k => srcs && srcs[k]).map(k => `${k.replace('單', '').replace('訂', '')} ${srcs[k]} 單`);
-  if (sl.length) L.push(`訂單來源：${sl.join('、')}（外送不算單數和營業額）`);
+  const dn = srcs && srcs[DELIV] || 0;
+  const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${count}${dn ? `（含外送 ${dn} 單）` : ''}　營業額：$${revenue.toLocaleString()}`];
   if (extra && extra.size) L.push(`另計品項（不含在營業額）：${[...extra].join('、')}`);
   if (detail === false) return L.join('\n');
   L.push('', `品項：今日份數｜明日（${sug.weekday}）叫貨建議`, `（${sug.note}）`);
