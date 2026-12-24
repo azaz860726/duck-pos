@@ -310,6 +310,7 @@ let flushing=false,lastSync=0,syncErr='';
 
 let pepper=null,pack=false,reqs=[],src=null;
 let editing=null,voidArm=false;   // editing＝正在修改的那張單（今日訂單 → 修改）
+const pepPack=o=>[o.pepper,o.pack?PACK:null].filter(Boolean);   // 胡椒・辣包（今日訂單裡放在辣度左邊）
 const seasonOf=o=>[o.pepper,o.pack?PACK:null].concat(o.reqs||[]).filter(Boolean);
 
 /* store＝本場次（今日）的號碼與本機開的單。有雲端時場次由雲端決定，打烊結算後換新場次、號碼從 1 開始 */
@@ -550,8 +551,8 @@ function renderHist(){
   ensureDay();
   const all=histOrders,os=all.filter(o=>!o.void),pend=new Set(outbox.map(o=>o.uid)),dn=os.filter(isDeliv).length,vn=all.length-os.length;
   $('histSum').textContent=(BR.cur?`分店：${BR.cur}　`:'')+(all.length?`共 ${os.length} 單${dn?`（含外送 ${dn} 單）`:''}，合計 ${money(os.reduce((s,o)=>s+o.total,0))}（不含另計品項${vn?`、作廢 ${vn} 單`:''}）`:'');
-  $('histList').innerHTML=all.length?all.map(o=>`<div class="order"${o.void?' style="opacity:.5"':''}><div class="oh"><b>${noLabel(o)}</b><span>${o.void?'<b style="font-size:15px">已作廢</b>・':''}${o.edited&&!o.void?'已修改・':''}${o.src?esc(o.src)+'・':''}${esc(o.spice)}・${money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
-    <p>${o.items.map(([n,q])=>esc(n)+'×'+q).join('、')}</p>${seasonOf(o).length?`<p>${seasonOf(o).map(esc).join('、')}</p>`:''}${o.void?'':`<button class="ghost editbtn" data-edit="${esc(o.uid)}">修改</button>`}</div>`).join(''):'<p class="empty">今天還沒有訂單</p>';
+  $('histList').innerHTML=all.length?all.map(o=>`<div class="order"${o.void?' style="opacity:.5"':''}><div class="oh"><b>${noLabel(o)}</b><span>${o.void?'<b style="font-size:15px">已作廢</b>・':''}${o.edited&&!o.void?'已修改・':''}${o.src?esc(o.src)+'・':''}${pepPack(o).map(x=>`<span style="font-weight:700;color:var(--ink)">${esc(x)}</span>・`).join('')}${esc(o.spice)}・${money(o.total)}・${esc(o.time)}${pend.has(o.uid)?'・<span style="color:var(--chili)">未同步</span>':''}</span></div>
+    <p>${o.items.map(([n,q])=>esc(n)+'×'+q).join('、')}</p>${(o.reqs||[]).length?`<p>${o.reqs.map(esc).join('、')}</p>`:''}${o.void?'':`<button class="ghost editbtn" data-edit="${esc(o.uid)}">修改</button>`}</div>`).join(''):'<p class="empty">今天還沒有訂單</p>';
   renderSync();
 }
 async function loadHist(){
