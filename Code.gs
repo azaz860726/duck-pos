@@ -672,8 +672,9 @@ function botStockText() {
   return L.join('\n');
 }
 // 在編輯器執行一次：把機器人接到這個網頁應用程式（之後 findChatId 要先 tgWebhookOff）
+// 網址先貼到指令碼屬性 WEB_APP_URL（部署作業的 /exec 網址）；有多個部署時 getUrl() 可能指到別的部署
 function tgWebhookOn() {
-  const url = ScriptApp.getService().getUrl();
+  const url = PropertiesService.getScriptProperties().getProperty('WEB_APP_URL') || ScriptApp.getService().getUrl();
   if (!/\/exec$/.test(url || '')) { Logger.log('找不到 /exec 網址：' + url); return; }
   Logger.log(JSON.stringify(tgApi('setWebhook', { url, drop_pending_updates: true, allowed_updates: JSON.stringify(['message', 'callback_query']) })));
   tgApi('sendMessage', { chat_id: PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID'), text: TG_MENU, reply_markup: JSON.stringify({ inline_keyboard: TG_KEYS }) });
