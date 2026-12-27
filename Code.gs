@@ -623,6 +623,12 @@ function botAvgText() {
   });
   return L.join('\n') || '還沒有分店資料';
 }
+// 份 → 包（往下取到 0.5 包）；還有剩但不到半包寫「不到 0.5 包」，負數標 ⚠
+function packText(left, per) {
+  if (left < 0) return '0 包 ⚠';
+  const p = Math.floor(left / per * 2) / 2;
+  return p > 0 ? `${p} 包` : left > 0 ? '不到 0.5 包' : '0 包';
+}
 const tsOf = v => v instanceof Date ? v.getTime() : Date.parse(String(v || '').replace(' ', 'T') + '+08:00') || 0;
 // 庫存剩餘＝最近一次盤點＋之後到的貨－盤點上傳後賣掉的份數
 function stockLeft(branch, nowMs) {
@@ -646,27 +652,30 @@ function stockLeft(branch, nowMs) {
     if (!o || o.void || (Number(o.ts) || tsOf(r[O_UP])) <= cTime) return;
     (o.items || []).forEach(([n, q]) => { n = SALE_ALIAS[n] || n; sold[n] = (sold[n] || 0) + (Number(q) || 0); });
   });
-  const lists = readStockLists(), names = [], seen = new Set();
+  const lists = readStockLists(), names = [], seen = new Set(), per = {}, veg = new Set();
   const push = n => { if (!seen.has(n)) { seen.add(n); names.push(n); } };
+  if (lists) ['order', 'count'].forEach(k => lists[k].forEach(c => c.items.forEach(x => {   // 每包份數以盤點清單為準
+    per[x.n] = x.per; if (c.id === 'veg') veg.add(x.n);
+  })));
+  (readMenu(branch) || []).forEach(c => { if (c.id === 'veg') c.items.forEach(([n]) => veg.add(SALE_ALIAS[n] || n)); });
   if (lists) lists.count.forEach(c => c.items.forEach(x => push(x.n)));
   Object.keys(base).concat(Object.keys(inc)).forEach(push);
-  const items = names.map(n => ({ n, base: base[n] || 0, inc: inc[n] || 0, sold: sold[n] || 0, left: (base[n] || 0) + (inc[n] || 0) - (sold[n] || 0) }));
-  const unknown = Object.keys(sold).filter(n => !seen.has(n) && sold[n] > 0).map(n => [n, sold[n]]);
+  const items = names.map(n => ({ n, per: per[n] || 10, veg: veg.has(n), base: base[n] || 0, inc: inc[n] || 0, sold: sold[n] || 0, left: (base[n] || 0) + (inc[n] || 0) - (sold[n] || 0) }));
+  const unknown = Object.keys(sold).filter(n => !seen.has(n) && !veg.has(n) && sold[n] > 0).map(n => [n, sold[n]]);
   return { cDate, cTime, items, unknown };
 }
 function botStockText() {
-  const L = [`【庫存剩餘】${nowStamp()}`, `（最近一次盤點＋${DELIVERY_LAG_DAYS ? `叫貨隔 ${DELIVERY_LAG_DAYS} 天到` : '叫貨當天到'}－盤點上傳後賣出；單位：份）`];
+  const L = [`【庫存剩餘】${nowStamp()}`, `（最近一次盤點＋${DELIVERY_LAG_DAYS ? `叫貨隔 ${DELIVERY_LAG_DAYS} 天到` : '叫貨當天到'}－賣出；以 0.5 包往下取，看個大概）`];
   branchTable().forEach(b => {
     const s = stockLeft(b.name, Date.now());
     L.push('', `▍${b.name}`);
     if (!s) { L.push('還沒有盤點紀錄，無法計算'); return; }
     L.push(`盤點：${s.cDate}（${fmt(new Date(s.cTime), 'MM/dd HH:mm')} 上傳）`);
     s.items.forEach(x => {
-      if (!x.base && !x.inc && !x.sold) return;
-      const parts = [`盤${x.base}`]; if (x.inc) parts.push(`＋到${x.inc}`); if (x.sold) parts.push(`－賣${x.sold}`);
-      L.push(`${x.n}：${x.left}${x.left < 0 ? ' ⚠' : ''}（${parts.join('')}）`);
+      if (x.veg || (!x.base && !x.inc && !x.sold)) return;   // 蔬菜不顯示庫存
+      L.push(`${x.n}：${packText(x.left, x.per)}`);
     });
-    if (s.items.some(x => x.left < 0)) L.push('⚠ 負數＝可能漏記叫貨或盤點');
+    if (s.items.some(x => !x.veg && x.left < 0)) L.push('⚠ 帳上是負的＝可能漏記叫貨或盤點');
     if (s.unknown.length) L.push(`無法計算（盤點清單沒有）：${s.unknown.map(([n, q]) => `${n} 賣${q}`).join('、')}`);
   });
   return L.join('\n');
