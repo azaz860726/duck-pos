@@ -813,7 +813,7 @@ function buildViews() {
   });
   buildChartView();
 }
-// 圖表：近 30 天營業額（折線）、近 7 天品項份數（長條），跟著 B1 的分店變；手機看：每個品名和數字都顯示
+// 圖表：近 30 天營業額（直條）、近 7 天品項份數（長條），跟著 B1 的分店變；手機看：每個品名和數字都顯示
 function buildChartView() {
   const s = sheet(VIEW.CHART), keep = str(s.getRange(1, 2).getValue()), f = chartFormulas();
   s.getCharts().forEach(c => s.removeChart(c));
@@ -831,14 +831,13 @@ function buildChartView() {
   s.setFrozenRows(3);
   [95, 90, 24, 140, 60].forEach((w, i) => s.setColumnWidth(i + 1, Math.max(w, i === 1 ? 120 : 0)));
   const label = { dataLabel: 'value', dataLabelPlacement: 'outsideEnd' };
-  s.insertChart(s.newChart().asLineChart().addRange(s.getRange(3, 1, 31, 2)).setNumHeaders(1).setPosition(3, 7, 0, 0)
-    .setOption('title', '近 30 天營業額').setOption('legend', { position: 'none' }).setOption('pointSize', 6)
+  s.insertChart(s.newChart().asColumnChart().addRange(s.getRange(3, 1, 31, 2)).setNumHeaders(1).setPosition(3, 7, 0, 0)
+    .setOption('title', '近 30 天營業額').setOption('legend', { position: 'none' })
     .setOption('series', { 0: label }).setOption('hAxis', { slantedText: true, slantedTextAngle: 60, textStyle: { fontSize: 11 } })
     .setOption('width', 680).setOption('height', 380).build());
   s.insertChart(s.newChart().asBarChart().addRange(s.getRange(3, 4, 46, 2)).setNumHeaders(1).setPosition(24, 7, 0, 0)
     .setOption('title', '近 7 天各品項份數（由多到少）').setOption('legend', { position: 'none' })
     .setOption('series', { 0: label }).setOption('vAxis', { textStyle: { fontSize: 12 }, showTextEvery: 1 })
-    .setOption('chartArea', { left: 110, top: 40, width: '70%', height: '92%' })
     .setOption('width', 680).setOption('height', 1100).build());
 }
 // 分店新增、改名、刪除後：更新各頁的下拉選單和分店設定的選單
