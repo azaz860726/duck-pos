@@ -11,8 +11,9 @@
 const TZ = 'Asia/Taipei';
 const KEEP_DAYS = 90;          // 逐筆訂單保留天數
 const SETTLE_DELAY_MIN = 10;   // 打烊後幾分鐘結算
-const SAFETY = 1.1;            // 叫貨建議安全係數
-const WEEKS = 4;               // 叫貨建議參考最近幾週
+const WEEKS = 4;               // 明日平均：參考最近幾個同星期幾
+const DELIVERY_LAG_DAYS = 1;   // 庫存剩餘：叫貨幾天後到貨（0＝當天到、1＝隔天到）
+const SALE_ALIAS = { '鴨頭(有脖子)': '鴨頭(整支)' };   // 點餐品名 → 盤點品名（其餘同名）
 
 // 原始資料（隱藏分頁，程式讀寫用）
 const SH = {
@@ -137,6 +138,7 @@ function doPost(e) {
   let req = {};
   try {
     req = JSON.parse(e.postData.contents);
+    if (req.update_id != null) return tgUpdate(req);   // Telegram 機器人按鈕（不鎖、不影響出號）
     const fn = API[req.action];
     if (!fn) return out({ ok: false, error: '未知的動作：' + req.action });
     return out(Object.assign({ ok: true }, withLock(() => fn(req))));
@@ -513,9 +515,9 @@ function suggest(branch, bizDate) {
     .map(r => str(r[0])).sort().reverse().slice(0, WEEKS);
   const set = new Set(dates), sum = {};
   if (dates.length) rows(SH.DITEM).forEach(r => { if (str(r[2]) === branch && set.has(str(r[0]))) sum[str(r[4])] = (sum[str(r[4])] || 0) + (Number(r[5]) || 0); });
-  const items = Object.keys(sum).filter(n => sum[n] > 0).map(n => [n, Math.ceil(sum[n] / dates.length * SAFETY)]);
+  const items = Object.keys(sum).filter(n => sum[n] > 0).map(n => [n, Math.ceil(sum[n] / dates.length)]);
   items.sort((a, b) => b[1] - a[1]);
-  const note = dates.length >= 2 ? `參考最近 ${dates.length} 個星期${WD[wdIdx]}×${SAFETY}`
+  const note = dates.length >= 2 ? `最近 ${dates.length} 個星期${WD[wdIdx]}的平均，無條件進位`
     : dates.length === 1 ? '只有 1 週資料，僅供參考' : '還沒有同星期的資料';
   return { weekday: '星期' + WD[wdIdx], items, note };
 }
@@ -528,7 +530,7 @@ function reportText(name, bizDate, count, revenue, extra, qty, sug, menu, detail
   const L = [`【1988東山鴨頭 ${name}】${bizDate}（${wd}）結算`, `單數：${count}${dn ? `（含外送 ${dn} 單）` : ''}　營業額：$${revenue.toLocaleString()}`];
   if (extra && extra.size) L.push(`另計品項（不含在營業額）：${[...extra].join('、')}`);
   if (detail === false) return L.join('\n');
-  L.push('', `品項：今日份數｜明日（${sug.weekday}）叫貨建議`, `（${sug.note}）`);
+  L.push('', `品項：今日份數｜明日（${sug.weekday}）過去平均`, `（${sug.note}）`);
   const names = [...new Set(Object.keys(qty).filter(n => qty[n] > 0).concat(Object.keys(sm)))];
   let cat = null;
   orderedItems(name, names, menu).forEach(([c, n]) => {
@@ -558,6 +560,128 @@ function sendTelegram(text, photo) {
   };
   if (photo) call('sendPhoto', { chat_id: chat, photo });
   for (let i = 0; i < text.length; i += 3800) call('sendMessage', { chat_id: chat, text: text.slice(i, i + 3800) });
+}
+
+/* ========== Telegram 機器人按鈕：今日販賣／庫存剩餘／明日平均／收起（只回 TELEGRAM_CHAT_ID） ========== */
+const TG_MENU = '1988東山鴨頭｜按下面按鈕查看，看完按「收起」';
+const TG_KEYS = [[{ text: '今日販賣', callback_data: 'sale' }, { text: '庫存剩餘', callback_data: 'stock' }, { text: '明日平均', callback_data: 'avg' }]];
+function tgApi(method, payload) {
+  const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
+  if (!token) return null;
+  const r = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + method, { method: 'post', payload, muteHttpExceptions: true });
+  let j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+  if (!j.ok && !/not modified/.test(j.description || '')) logError('Telegram:' + method, r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+  return j;
+}
+function tgUpdate(u) {
+  try {
+    const cache = CacheService.getScriptCache(), key = 'tg' + u.update_id;
+    if (cache.get(key)) return HtmlService.createHtmlOutput('ok');   // Telegram 重送的同一則：不重複處理
+    cache.put(key, '1', 21600);
+    const me = String(PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID') || '');
+    const cq = u.callback_query;
+    if (cq) {
+      const chat = cq.message && cq.message.chat ? String(cq.message.chat.id) : '';
+      tgApi('answerCallbackQuery', { callback_query_id: cq.id });
+      if (!me || chat !== me) return HtmlService.createHtmlOutput('ok');
+      const open = cq.data !== 'close';
+      let text = TG_MENU;
+      if (cq.data === 'sale') text = botSaleText();
+      else if (cq.data === 'stock') text = botStockText();
+      else if (cq.data === 'avg') text = botAvgText();
+      const keys = open ? TG_KEYS.concat([[{ text: '收起', callback_data: 'close' }]]) : TG_KEYS;
+      tgApi('editMessageText', { chat_id: chat, message_id: cq.message.message_id, text: text.slice(0, 4000), reply_markup: JSON.stringify({ inline_keyboard: keys }) });
+    } else if (u.message && u.message.chat && me && String(u.message.chat.id) === me) {
+      tgApi('sendMessage', { chat_id: me, text: TG_MENU, reply_markup: JSON.stringify({ inline_keyboard: TG_KEYS }) });
+    }
+  } catch (err) { logError('Telegram 按鈕', err); }
+  return HtmlService.createHtmlOutput('ok');
+}
+const nowStamp = () => fmt(new Date(), 'MM/dd HH:mm');
+// 今日販賣：每間店目前這一場（還沒結算的）訂單
+function botSaleText() {
+  const L = [`【今日販賣】${nowStamp()}`];
+  branchTable().forEach(b => {
+    const a = aggregate(b.name, b.session);
+    L.push('', `▍${b.name}`);
+    if (!a) { L.push('這一場還沒有訂單（打烊結算後會從 0 重新算）'); return; }
+    const dn = a.srcs[DELIV] || 0;
+    L.push(`單數：${a.count}${dn ? `（含外送 ${dn} 單）` : ''}　營業額：$${a.revenue.toLocaleString()}`);
+    orderedItems(b.name, Object.keys(a.qty).filter(n => a.qty[n] > 0)).forEach(([, n]) => L.push(`${n}：${a.qty[n]}`));
+  });
+  return L.join('\n');
+}
+// 明日平均：明天星期幾的過去平均（同每日回報）
+function botAvgText() {
+  const today = fmt(new Date(), 'yyyy-MM-dd'), L = [];
+  branchTable().forEach(b => {
+    const sug = suggest(b.name, today), sm = {};
+    sug.items.forEach(([n, v]) => { sm[n] = v; });
+    if (!L.length) L.push(`【明日（${sug.weekday}）過去平均】`);
+    L.push('', `▍${b.name}`, `（${sug.note}）`);
+    orderedItems(b.name, Object.keys(sm)).forEach(([, n]) => L.push(`${n}：${sm[n]}`));
+  });
+  return L.join('\n') || '還沒有分店資料';
+}
+const tsOf = v => v instanceof Date ? v.getTime() : Date.parse(String(v || '').replace(' ', 'T') + '+08:00') || 0;
+// 庫存剩餘＝最近一次盤點＋之後到的貨－盤點上傳後賣掉的份數
+function stockLeft(branch, nowMs) {
+  const st = rows(SH.STOCK).filter(r => str(r[1]) === branch);
+  const counts = st.filter(r => str(r[2]) === STYPE.count);
+  if (!counts.length) return null;
+  const cDate = counts.map(r => str(r[0])).sort().pop();
+  const base = {}, inc = {}, sold = {};
+  let cTime = 0;
+  counts.filter(r => str(r[0]) === cDate).forEach(r => {
+    const n = str(r[4]); base[n] = (base[n] || 0) + (Number(r[7]) || 0); cTime = Math.max(cTime, tsOf(r[8]));
+  });
+  const today = fmt(new Date(nowMs), 'yyyy-MM-dd');
+  st.filter(r => str(r[2]) === STYPE.order).forEach(r => {
+    const arrive = fmt(new Date(new Date(str(r[0]) + 'T12:00:00+08:00').getTime() + DELIVERY_LAG_DAYS * 86400000), 'yyyy-MM-dd');
+    if (arrive > cDate && arrive <= today) { const n = str(r[4]); inc[n] = (inc[n] || 0) + (Number(r[7]) || 0); }
+  });
+  rows(SH.ORDER).forEach(r => {
+    if (str(r[1]) !== branch) return;
+    let o; try { o = JSON.parse(r[O_JSON]); } catch (e) { return; }
+    if (!o || o.void || (Number(o.ts) || tsOf(r[O_UP])) <= cTime) return;
+    (o.items || []).forEach(([n, q]) => { n = SALE_ALIAS[n] || n; sold[n] = (sold[n] || 0) + (Number(q) || 0); });
+  });
+  const lists = readStockLists(), names = [], seen = new Set();
+  const push = n => { if (!seen.has(n)) { seen.add(n); names.push(n); } };
+  if (lists) lists.count.forEach(c => c.items.forEach(x => push(x.n)));
+  Object.keys(base).concat(Object.keys(inc)).forEach(push);
+  const items = names.map(n => ({ n, base: base[n] || 0, inc: inc[n] || 0, sold: sold[n] || 0, left: (base[n] || 0) + (inc[n] || 0) - (sold[n] || 0) }));
+  const unknown = Object.keys(sold).filter(n => !seen.has(n) && sold[n] > 0).map(n => [n, sold[n]]);
+  return { cDate, cTime, items, unknown };
+}
+function botStockText() {
+  const L = [`【庫存剩餘】${nowStamp()}`, `（最近一次盤點＋${DELIVERY_LAG_DAYS ? `叫貨隔 ${DELIVERY_LAG_DAYS} 天到` : '叫貨當天到'}－盤點上傳後賣出；單位：份）`];
+  branchTable().forEach(b => {
+    const s = stockLeft(b.name, Date.now());
+    L.push('', `▍${b.name}`);
+    if (!s) { L.push('還沒有盤點紀錄，無法計算'); return; }
+    L.push(`盤點：${s.cDate}（${fmt(new Date(s.cTime), 'MM/dd HH:mm')} 上傳）`);
+    s.items.forEach(x => {
+      if (!x.base && !x.inc && !x.sold) return;
+      const parts = [`盤${x.base}`]; if (x.inc) parts.push(`＋到${x.inc}`); if (x.sold) parts.push(`－賣${x.sold}`);
+      L.push(`${x.n}：${x.left}${x.left < 0 ? ' ⚠' : ''}（${parts.join('')}）`);
+    });
+    if (s.items.some(x => x.left < 0)) L.push('⚠ 負數＝可能漏記叫貨或盤點');
+    if (s.unknown.length) L.push(`無法計算（盤點清單沒有）：${s.unknown.map(([n, q]) => `${n} 賣${q}`).join('、')}`);
+  });
+  return L.join('\n');
+}
+// 在編輯器執行一次：把機器人接到這個網頁應用程式（之後 findChatId 要先 tgWebhookOff）
+function tgWebhookOn() {
+  const url = ScriptApp.getService().getUrl();
+  if (!/\/exec$/.test(url || '')) { Logger.log('找不到 /exec 網址：' + url); return; }
+  Logger.log(JSON.stringify(tgApi('setWebhook', { url, drop_pending_updates: true, allowed_updates: JSON.stringify(['message', 'callback_query']) })));
+  tgApi('sendMessage', { chat_id: PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID'), text: TG_MENU, reply_markup: JSON.stringify({ inline_keyboard: TG_KEYS }) });
+}
+function tgWebhookOff() { Logger.log(JSON.stringify(tgApi('deleteWebhook', {}))); }
+function tgWebhookInfo() {
+  const r = tgApi('getWebhookInfo', {}) || {}, x = r.result || {};
+  Logger.log(JSON.stringify({ set: !!x.url, pending: x.pending_update_count, last_error: x.last_error_message || '', last_error_at: x.last_error_date ? new Date(x.last_error_date * 1000) : '' }));
 }
 
 /* ========== 每天凌晨整理：刪 3 個月前的逐筆訂單、重算每月統計 ========== */
@@ -769,7 +893,7 @@ function setup() {
   Logger.log('完成：已建立工作表與排程（每 5 分鐘檢查打烊、每天凌晨 4 點整理）');
 }
 
-function findChatId() {   // 先在 Telegram 對機器人說一句話，再執行這個函式
+function findChatId() {   // 先在 Telegram 對機器人說一句話，再執行這個函式（設了按鈕 webhook 後要先執行 tgWebhookOff）
   const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
   if (!token) { Logger.log('請先在指令碼屬性設定 TELEGRAM_TOKEN'); return; }
   const r = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates').getContentText());
