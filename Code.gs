@@ -563,8 +563,11 @@ function sendTelegram(text, photo) {
 }
 
 /* ========== Telegram 機器人按鈕：今日販賣／庫存剩餘／明日平均／收起（只回 TELEGRAM_CHAT_ID） ========== */
-const TG_MENU = '1988東山鴨頭｜按下面按鈕查看，看完按「收起」';
-const TG_KEYS = [[{ text: '今日販賣', callback_data: 'sale' }, { text: '庫存剩餘', callback_data: 'stock' }, { text: '明日平均', callback_data: 'avg' }]];
+const TG_MENU = '1988東山鴨頭｜按下面的按鍵查看';
+// 輸入框下方的大按鍵（兩欄）；左下「選單」放同樣的指令
+const TG_BTN = [['📊 今日販賣', 'sale'], ['📦 庫存剩餘', 'stock'], ['📅 明日平均', 'avg'], ['⌨️ 收起選單', 'hide']];
+const TG_CMDS = [['menu', '顯示按鍵'], ['sale', '今日販賣'], ['stock', '庫存剩餘'], ['avg', '明日平均']];
+const tgKeyboard = () => JSON.stringify({ keyboard: [[TG_BTN[0][0], TG_BTN[1][0]], [TG_BTN[2][0], TG_BTN[3][0]]].map(r => r.map(text => ({ text }))), resize_keyboard: true, is_persistent: true });
 function tgApi(method, payload) {
   const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_TOKEN');
   if (!token) return null;
@@ -573,6 +576,20 @@ function tgApi(method, payload) {
   if (!j.ok && !/not modified/.test(j.description || '')) logError('Telegram:' + method, r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
   return j;
 }
+// 按鍵文字或指令 → 動作
+function tgAction(text) {
+  const t = String(text || '').trim();
+  const b = TG_BTN.find(([label]) => t === label || t === label.replace(/^\S+\s/, ''));
+  if (b) return b[1];
+  const m = t.match(/^\/(\w+)/);
+  if (m) { const c = m[1].toLowerCase(); return c === 'start' || c === 'menu' ? 'menu' : ['sale', 'stock', 'avg', 'hide'].includes(c) ? c : 'menu'; }
+  return 'menu';
+}
+function tgReply(chat, act) {
+  if (act === 'hide') return tgApi('sendMessage', { chat_id: chat, text: '已收起。要再叫出來：按左下「選單」→ /menu，或打 /menu', reply_markup: JSON.stringify({ remove_keyboard: true }) });
+  const text = act === 'sale' ? botSaleText() : act === 'stock' ? botStockText() : act === 'avg' ? botAvgText() : TG_MENU;
+  tgApi('sendMessage', { chat_id: chat, text: text.slice(0, 4000), reply_markup: tgKeyboard() });
+}
 function tgUpdate(u) {
   try {
     const cache = CacheService.getScriptCache(), key = 'tg' + u.update_id;
@@ -580,22 +597,22 @@ function tgUpdate(u) {
     cache.put(key, '1', 21600);
     const me = String(PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID') || '');
     const cq = u.callback_query;
-    if (cq) {
+    if (cq) {                                          // 舊版訊息下方的按鈕：照樣回答，並把舊按鈕拿掉
       const chat = cq.message && cq.message.chat ? String(cq.message.chat.id) : '';
       tgApi('answerCallbackQuery', { callback_query_id: cq.id });
       if (!me || chat !== me) return HtmlService.createHtmlOutput('ok');
-      const open = cq.data !== 'close';
-      let text = TG_MENU;
-      if (cq.data === 'sale') text = botSaleText();
-      else if (cq.data === 'stock') text = botStockText();
-      else if (cq.data === 'avg') text = botAvgText();
-      const keys = open ? TG_KEYS.concat([[{ text: '收起', callback_data: 'close' }]]) : TG_KEYS;
-      tgApi('editMessageText', { chat_id: chat, message_id: cq.message.message_id, text: text.slice(0, 4000), reply_markup: JSON.stringify({ inline_keyboard: keys }) });
+      tgApi('editMessageReplyMarkup', { chat_id: chat, message_id: cq.message.message_id, reply_markup: JSON.stringify({ inline_keyboard: [] }) });
+      tgReply(chat, ['sale', 'stock', 'avg'].includes(cq.data) ? cq.data : 'menu');
     } else if (u.message && u.message.chat && me && String(u.message.chat.id) === me) {
-      tgApi('sendMessage', { chat_id: me, text: TG_MENU, reply_markup: JSON.stringify({ inline_keyboard: TG_KEYS }) });
+      tgReply(me, tgAction(u.message.text));
     }
   } catch (err) { logError('Telegram 按鈕', err); }
   return HtmlService.createHtmlOutput('ok');
+}
+// 在編輯器執行一次：設定左下「選單」的指令，並送出新按鍵
+function tgMenuSetup() {
+  Logger.log(JSON.stringify(tgApi('setMyCommands', { commands: JSON.stringify(TG_CMDS.map(([command, description]) => ({ command, description }))) })));
+  tgReply(PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID'), 'menu');
 }
 const nowStamp = () => fmt(new Date(), 'MM/dd HH:mm');
 // 今日販賣：每間店目前這一場（還沒結算的）訂單
@@ -686,7 +703,7 @@ function tgWebhookOn() {
   const url = PropertiesService.getScriptProperties().getProperty('WEB_APP_URL') || ScriptApp.getService().getUrl();
   if (!/\/exec$/.test(url || '')) { Logger.log('找不到 /exec 網址：' + url); return; }
   Logger.log(JSON.stringify(tgApi('setWebhook', { url, drop_pending_updates: true, allowed_updates: JSON.stringify(['message', 'callback_query']) })));
-  tgApi('sendMessage', { chat_id: PropertiesService.getScriptProperties().getProperty('TELEGRAM_CHAT_ID'), text: TG_MENU, reply_markup: JSON.stringify({ inline_keyboard: TG_KEYS }) });
+  tgMenuSetup();
 }
 function tgWebhookOff() { Logger.log(JSON.stringify(tgApi('deleteWebhook', {}))); }
 function tgWebhookInfo() {
