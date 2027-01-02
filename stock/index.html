@@ -242,6 +242,9 @@ let BRANCHES=ls.get(BLKEY)||[];
 if(!BRANCHES.length){const p=ls.get('duckpos-branch-v1');if(p&&Array.isArray(p.list))BRANCHES=p.list.map(x=>typeof x==='string'?x:String(x.name)).filter(Boolean);}
 let branch=localStorage.getItem(BKEY)||'';
 if(!BRANCHES.includes(branch)){const p=ls.get('duckpos-branch-v1');branch=p&&BRANCHES.includes(p.cur)?p.cur:(BRANCHES[0]||'');}
+// 2027-01 新分店：只補一次，之後可在「編輯」改名或刪除；目前選的分店不變。第一次上傳叫貨／盤點時雲端會自動建立
+if(!localStorage.getItem('duckstock2-seed-hemei')){if(!BRANCHES.includes('和美店'))BRANCHES.push('和美店');ls.set(BLKEY,BRANCHES);
+ if(!branch)branch=BRANCHES[0];try{localStorage.setItem('duckstock2-seed-hemei','1');}catch(e){}}
 async function api(action,data){
   const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),20000);
   try{
